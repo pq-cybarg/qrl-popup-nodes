@@ -1,7 +1,7 @@
 # Rootless-safe gqrl image for popup nodes.
 #
 # Two-stage build:
-#   1. golang:1.25-alpine builder — compiles gqrl from qrl-2.0/upstream/go-qrl
+#   1. golang:1.26.5-alpine builder — compiles gqrl from qrl-2.0/upstream/go-qrl
 #      or one of the variants (rescue-edition, moscow-chill) based on the
 #      QRL_VARIANT_PATH build arg.
 #   2. alpine:3.24 runtime — minimal, non-root user, gqrl binary, no shell.
@@ -27,7 +27,7 @@
 # refresh procedure. Tag-only pulls are supply-chain risk (a compromised
 # upstream repo can silently substitute a malicious image behind the same
 # tag). Refresh via `docker/refresh-base-digests.sh`.
-ARG BUILDER_IMAGE=golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59
+ARG BUILDER_IMAGE=golang:1.26.5-alpine@sha256:0178a641fbb4858c5f1b48e34bdaabe0350a330a1b1149aabd498d0699ff5fb2
 ARG RUNTIME_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # --- builder stage ------------------------------------------------------------

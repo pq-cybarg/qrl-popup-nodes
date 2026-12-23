@@ -30,9 +30,6 @@ import (
 )
 
 var (
-	// NOTE(rgeraldes24): unused for now
-	// ErrInvalidSig           = errors.New("invalid transaction v, r, s values")
-	// ErrUnexpectedProtection = errors.New("transaction type does not supported EIP-155 protected signatures")
 	ErrTxTypeNotSupported = errors.New("transaction type not supported")
 	ErrGasFeeCapTooLow    = errors.New("fee cap less than base fee")
 	errShortTypedTx       = errors.New("typed transaction too short")
@@ -65,8 +62,9 @@ func NewTx(inner TxData) *Transaction {
 //
 // This is implemented by DynamicFeeTx.
 type TxData interface {
-	txType() byte // returns the type ID
-	copy() TxData // creates a deep copy and initializes all fields
+	txType() byte       // returns the type ID
+	copy() TxData       // creates a deep copy and initializes all fields
+	memorySize() uint64 // decoded contents, including backing storage
 
 	chainID() *big.Int
 	accessList() AccessList
@@ -187,44 +185,6 @@ func (tx *Transaction) setDecoded(inner TxData, size uint64) {
 		tx.size.Store(size)
 	}
 }
-
-// NOTE(rgeraldes24): unused at the moment
-/*
-func sanityCheckSignature(v *big.Int, r *big.Int, s *big.Int, maybeProtected bool) error {
-	if isProtectedV(v) && !maybeProtected {
-		return ErrUnexpectedProtection
-	}
-
-	var plainV byte
-	if isProtectedV(v) {
-		chainID := deriveChainId(v).Uint64()
-		plainV = byte(v.Uint64() - 35 - 2*chainID)
-	} else if maybeProtected {
-		// Only EIP-155 signatures can be optionally protected. Since
-		// we determined this v value is not protected, it must be a
-		// raw 27 or 28.
-		plainV = byte(v.Uint64() - 27)
-	} else {
-		// If the signature is not optionally protected, we assume it
-		// must already be equal to the recovery id.
-		plainV = byte(v.Uint64())
-	}
-	if !crypto.ValidateSignatureValues(plainV, r, s, false) {
-		return ErrInvalidSig
-	}
-
-	return nil
-}
-
-func isProtectedV(V *big.Int) bool {
-	if V.BitLen() <= 8 {
-		v := V.Uint64()
-		return v != 27 && v != 28 && v != 1 && v != 0
-	}
-	// anything not 27 or 28 is considered protected
-	return true
-}
-*/
 
 // Type returns the transaction type.
 func (tx *Transaction) Type() uint8 {
@@ -370,9 +330,9 @@ func (tx *Transaction) Time() time.Time {
 }
 
 // Hash returns the transaction hash.
-func (tx *Transaction) Hash() common.Hash {
+func (tx *Transaction) Hash() common.Hash512 {
 	if hash := tx.hash.Load(); hash != nil {
-		return hash.(common.Hash)
+		return hash.(common.Hash512)
 	}
 	h := prefixedRlpHash(tx.Type(), tx.inner)
 	tx.hash.Store(h)
@@ -425,7 +385,7 @@ func (s Transactions) EncodeIndex(i int, w *bytes.Buffer) {
 func TxDifference(a, b Transactions) Transactions {
 	keep := make(Transactions, 0, len(a))
 
-	remove := make(map[common.Hash]struct{})
+	remove := make(map[common.Hash512]struct{})
 	for _, tx := range b {
 		remove[tx.Hash()] = struct{}{}
 	}
@@ -440,10 +400,10 @@ func TxDifference(a, b Transactions) Transactions {
 }
 
 // HashDifference returns a new set which is the difference between a and b.
-func HashDifference(a, b []common.Hash) []common.Hash {
-	keep := make([]common.Hash, 0, len(a))
+func HashDifference(a, b []common.Hash512) []common.Hash512 {
+	keep := make([]common.Hash512, 0, len(a))
 
-	remove := make(map[common.Hash]struct{})
+	remove := make(map[common.Hash512]struct{})
 	for _, hash := range b {
 		remove[hash] = struct{}{}
 	}

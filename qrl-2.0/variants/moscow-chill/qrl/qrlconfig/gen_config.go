@@ -14,7 +14,7 @@ import (
 )
 
 // MarshalTOML marshals as TOML.
-func (c Config) MarshalTOML() (any, error) {
+func (c Config) MarshalTOML() (interface{}, error) {
 	type Config struct {
 		Genesis                 *core.Genesis `toml:",omitempty"`
 		NetworkId               uint64
@@ -23,13 +23,12 @@ func (c Config) MarshalTOML() (any, error) {
 		SnapDiscoveryURLs       []string
 		NoPruning               bool
 		NoPrefetch              bool
-		TxLookupLimit           uint64                 `toml:",omitempty"`
-		TransactionHistory      uint64                 `toml:",omitempty"`
-		StateHistory            uint64                 `toml:",omitempty"`
-		StateScheme             string                 `toml:",omitempty"`
-		RequiredBlocks          map[uint64]common.Hash `toml:"-"`
-		SkipBcVersionCheck      bool                   `toml:"-"`
-		DatabaseHandles         int                    `toml:"-"`
+		TransactionHistory      uint64                    `toml:",omitempty"`
+		StateHistory            uint64                    `toml:",omitempty"`
+		StateScheme             string                    `toml:",omitempty"`
+		RequiredBlocks          map[uint64]common.Hash512 `toml:"-"`
+		SkipBcVersionCheck      bool                      `toml:"-"`
+		DatabaseHandles         int                       `toml:"-"`
 		DatabaseCache           int
 		DatabaseFreezer         string
 		TrieCleanCache          int
@@ -38,6 +37,10 @@ func (c Config) MarshalTOML() (any, error) {
 		SnapshotCache           int
 		Preimages               bool
 		FilterLogCacheSize      int
+		LogQueryLimit           int
+		LogMaxResults           int
+		LogMaxBytes             int
+		LogMaxConcurrent        int
 		Miner                   miner.Config
 		TxPool                  legacypool.Config
 		GPO                     gasprice.Config
@@ -46,6 +49,8 @@ func (c Config) MarshalTOML() (any, error) {
 		RPCGasCap               uint64
 		RPCQRVMTimeout          time.Duration
 		RPCTxFeeCap             float64
+		EngineMaxReorgDepth     uint64 `toml:",omitempty"`
+		RangeLimit              uint64 `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -69,6 +74,10 @@ func (c Config) MarshalTOML() (any, error) {
 	enc.SnapshotCache = c.SnapshotCache
 	enc.Preimages = c.Preimages
 	enc.FilterLogCacheSize = c.FilterLogCacheSize
+	enc.LogQueryLimit = c.LogQueryLimit
+	enc.LogMaxResults = c.LogMaxResults
+	enc.LogMaxBytes = c.LogMaxBytes
+	enc.LogMaxConcurrent = c.LogMaxConcurrent
 	enc.Miner = c.Miner
 	enc.TxPool = c.TxPool
 	enc.GPO = c.GPO
@@ -77,11 +86,13 @@ func (c Config) MarshalTOML() (any, error) {
 	enc.RPCGasCap = c.RPCGasCap
 	enc.RPCQRVMTimeout = c.RPCQRVMTimeout
 	enc.RPCTxFeeCap = c.RPCTxFeeCap
+	enc.EngineMaxReorgDepth = c.EngineMaxReorgDepth
+	enc.RangeLimit = c.RangeLimit
 	return &enc, nil
 }
 
 // UnmarshalTOML unmarshals from TOML.
-func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
+func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	type Config struct {
 		Genesis                 *core.Genesis `toml:",omitempty"`
 		NetworkId               *uint64
@@ -90,13 +101,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
 		SnapDiscoveryURLs       []string
 		NoPruning               *bool
 		NoPrefetch              *bool
-		TxLookupLimit           *uint64                `toml:",omitempty"`
-		TransactionHistory      *uint64                `toml:",omitempty"`
-		StateHistory            *uint64                `toml:",omitempty"`
-		StateScheme             *string                `toml:",omitempty"`
-		RequiredBlocks          map[uint64]common.Hash `toml:"-"`
-		SkipBcVersionCheck      *bool                  `toml:"-"`
-		DatabaseHandles         *int                   `toml:"-"`
+		TransactionHistory      *uint64                   `toml:",omitempty"`
+		StateHistory            *uint64                   `toml:",omitempty"`
+		StateScheme             *string                   `toml:",omitempty"`
+		RequiredBlocks          map[uint64]common.Hash512 `toml:"-"`
+		SkipBcVersionCheck      *bool                     `toml:"-"`
+		DatabaseHandles         *int                      `toml:"-"`
 		DatabaseCache           *int
 		DatabaseFreezer         *string
 		TrieCleanCache          *int
@@ -105,6 +115,10 @@ func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
 		SnapshotCache           *int
 		Preimages               *bool
 		FilterLogCacheSize      *int
+		LogQueryLimit           *int
+		LogMaxResults           *int
+		LogMaxBytes             *int
+		LogMaxConcurrent        *int
 		Miner                   *miner.Config
 		TxPool                  *legacypool.Config
 		GPO                     *gasprice.Config
@@ -113,6 +127,8 @@ func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
 		RPCGasCap               *uint64
 		RPCQRVMTimeout          *time.Duration
 		RPCTxFeeCap             *float64
+		EngineMaxReorgDepth     *uint64 `toml:",omitempty"`
+		RangeLimit              *uint64 `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -181,6 +197,18 @@ func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
 	if dec.FilterLogCacheSize != nil {
 		c.FilterLogCacheSize = *dec.FilterLogCacheSize
 	}
+	if dec.LogQueryLimit != nil {
+		c.LogQueryLimit = *dec.LogQueryLimit
+	}
+	if dec.LogMaxResults != nil {
+		c.LogMaxResults = *dec.LogMaxResults
+	}
+	if dec.LogMaxBytes != nil {
+		c.LogMaxBytes = *dec.LogMaxBytes
+	}
+	if dec.LogMaxConcurrent != nil {
+		c.LogMaxConcurrent = *dec.LogMaxConcurrent
+	}
 	if dec.Miner != nil {
 		c.Miner = *dec.Miner
 	}
@@ -204,6 +232,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(any) error) error {
 	}
 	if dec.RPCTxFeeCap != nil {
 		c.RPCTxFeeCap = *dec.RPCTxFeeCap
+	}
+	if dec.EngineMaxReorgDepth != nil {
+		c.EngineMaxReorgDepth = *dec.EngineMaxReorgDepth
+	}
+	if dec.RangeLimit != nil {
+		c.RangeLimit = *dec.RangeLimit
 	}
 	return nil
 }

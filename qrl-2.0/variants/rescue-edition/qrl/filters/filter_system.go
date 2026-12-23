@@ -40,8 +40,13 @@ import (
 
 // Config represents the configuration of the filter system.
 type Config struct {
-	LogCacheSize int           // maximum number of cached blocks (default: 32)
-	Timeout      time.Duration // how long filters stay active (default: 5min)
+	LogCacheSize     int           // maximum number of cached blocks (default: 32)
+	Timeout          time.Duration // how long filters stay active (default: 5min)
+	LogQueryLimit    int           // maximum number of addresses allowed in filter criteria (default: 1000)
+	RangeLimit       uint64        // maximum block range allowed in filter criteria (default: 0)
+	LogMaxResults    int           // maximum number of logs returned by a single log query (0 = unlimited)
+	LogMaxBytes      int           // maximum estimated JSON response bytes for a single log query (0 = unlimited)
+	LogMaxConcurrent int           // maximum concurrent log scans and requests including response writes (0 = unlimited)
 }
 
 func (cfg Config) withDefaults() Config {
@@ -57,10 +62,10 @@ func (cfg Config) withDefaults() Config {
 type Backend interface {
 	ChainDb() qrldb.Database
 	HeaderByNumber(ctx context.Context, blockNr rpc.BlockNumber) (*types.Header, error)
-	HeaderByHash(ctx context.Context, blockHash common.Hash) (*types.Header, error)
-	GetBody(ctx context.Context, hash common.Hash, number rpc.BlockNumber) (*types.Body, error)
-	GetReceipts(ctx context.Context, blockHash common.Hash) (types.Receipts, error)
-	GetLogs(ctx context.Context, blockHash common.Hash, number uint64) ([][]*types.Log, error)
+	HeaderByHash(ctx context.Context, blockHash common.Hash512) (*types.Header, error)
+	GetBody(ctx context.Context, hash common.Hash512, number rpc.BlockNumber) (*types.Body, error)
+	GetReceipts(ctx context.Context, blockHash common.Hash512) (types.Receipts, error)
+	GetLogs(ctx context.Context, blockHash common.Hash512, number uint64) ([][]*types.Log, error)
 
 	CurrentHeader() *types.Header
 	ChainConfig() *params.ChainConfig
@@ -75,19 +80,57 @@ type Backend interface {
 
 // FilterSystem holds resources shared by all filters.
 type FilterSystem struct {
-	backend   Backend
-	logsCache *lru.Cache[common.Hash, *logCacheElem]
-	cfg       *Config
+	backend        Backend
+	logsCache      *lru.Cache[common.Hash512, *logCacheElem]
+	cfg            *Config
+	querySem       chan struct{}
+	requestLimiter *rpc.RequestLimiter
 }
 
 // NewFilterSystem creates a filter system.
 func NewFilterSystem(backend Backend, config Config) *FilterSystem {
 	config = config.withDefaults()
-	return &FilterSystem{
-		backend:   backend,
-		logsCache: lru.NewCache[common.Hash, *logCacheElem](config.LogCacheSize),
-		cfg:       &config,
+	var querySem chan struct{}
+	if config.LogMaxConcurrent > 0 {
+		querySem = make(chan struct{}, config.LogMaxConcurrent)
 	}
+	return &FilterSystem{
+		backend:        backend,
+		logsCache:      lru.NewCache[common.Hash512, *logCacheElem](config.LogCacheSize),
+		cfg:            &config,
+		querySem:       querySem,
+		requestLimiter: rpc.NewRequestLimiter(config.LogMaxConcurrent),
+	}
+}
+
+// LogQueryLimits returns the configured result and estimated byte limits.
+func (sys *FilterSystem) LogQueryLimits() (maxResults, maxBytes int) {
+	return sys.cfg.LogMaxResults, sys.cfg.LogMaxBytes
+}
+
+// RangeLimit returns the maximum difference between the end and start blocks
+// of a log query. Zero disables the range limit.
+func (sys *FilterSystem) RangeLimit() uint64 {
+	return sys.cfg.RangeLimit
+}
+
+// ValidateLogCriteria checks the topic positions and the number of alternatives
+// per address or topic list before constructing a filter.
+func (sys *FilterSystem) ValidateLogCriteria(addresses []common.Address, topics [][]common.LogTopic) error {
+	if len(topics) > maxTopics {
+		return errExceedMaxTopics
+	}
+	if limit := sys.cfg.LogQueryLimit; limit != 0 {
+		if len(addresses) > limit {
+			return errExceedLogQueryLimit
+		}
+		for _, alternatives := range topics {
+			if len(alternatives) > limit {
+				return errExceedLogQueryLimit
+			}
+		}
+	}
+	return nil
 }
 
 type logCacheElem struct {
@@ -96,7 +139,7 @@ type logCacheElem struct {
 }
 
 // cachedLogElem loads block logs from the backend and caches the result.
-func (sys *FilterSystem) cachedLogElem(ctx context.Context, blockHash common.Hash, number uint64) (*logCacheElem, error) {
+func (sys *FilterSystem) cachedLogElem(ctx context.Context, blockHash common.Hash512, number uint64) (*logCacheElem, error) {
 	cached, ok := sys.logsCache.Get(blockHash)
 	if ok {
 		return cached, nil
@@ -128,7 +171,7 @@ func (sys *FilterSystem) cachedLogElem(ctx context.Context, blockHash common.Has
 	return elem, nil
 }
 
-func (sys *FilterSystem) cachedGetBody(ctx context.Context, elem *logCacheElem, hash common.Hash, number uint64) (*types.Body, error) {
+func (sys *FilterSystem) cachedGetBody(ctx context.Context, elem *logCacheElem, hash common.Hash512, number uint64) (*types.Body, error) {
 	if body := elem.body.Load(); body != nil {
 		return body, nil
 	}
@@ -285,8 +328,8 @@ func (es *EventSystem) subscribe(sub *subscription) *Subscription {
 // given criteria to the given logs channel. Default value for the from and to
 // block is "latest". If the fromBlock > toBlock an error is returned.
 func (es *EventSystem) SubscribeLogs(crit qrl.FilterQuery, logs chan []*types.Log) (*Subscription, error) {
-	if len(crit.Topics) > maxTopics {
-		return nil, errExceedMaxTopics
+	if err := es.sys.ValidateLogCriteria(crit.Addresses, crit.Topics); err != nil {
+		return nil, err
 	}
 	var from, to rpc.BlockNumber
 	if crit.FromBlock == nil {

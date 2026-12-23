@@ -21,22 +21,27 @@ import (
 	"github.com/theQRL/go-qrl/params"
 )
 
+const (
+	// memoryGasCost computes square := words * words using uint64 arithmetic.
+	// The largest word count whose square still fits in uint64 is 2^32-1
+	// (0xffffffff); 2^32 squared is 2^64 and would wrap. Convert that safe word
+	// count through WordBytes so the byte limit follows the VM word width.
+	maxMemoryExpansionWordCount = uint64(0xffffffff)
+	maxMemoryExpansionBytes     = maxMemoryExpansionWordCount * uint64(WordBytes)
+)
+
 // memoryGasCost calculates the quadratic gas for memory expansion. It does so
 // only for the memory region that is expanded, not the total memory.
 func memoryGasCost(mem *Memory, newMemSize uint64) (uint64, error) {
 	if newMemSize == 0 {
 		return 0, nil
 	}
-	// The maximum that will fit in a uint64 is max_word_count - 1. Anything above
-	// that will result in an overflow. Additionally, a newMemSize which results in
-	// a newMemSizeWords larger than 0xFFFFFFFF will cause the square operation to
-	// overflow. The constant 0x1FFFFFFFE0 is the highest number that can be used
-	// without overflowing the gas calculation.
-	if newMemSize > 0x1FFFFFFFE0 {
+	// Reject memory sizes that would round up past the safe word-count limit.
+	if newMemSize > maxMemoryExpansionBytes {
 		return 0, ErrGasUintOverflow
 	}
 	newMemSizeWords := toWordSize(newMemSize)
-	newMemSize = newMemSizeWords * 64
+	newMemSize = newMemSizeWords * WordBytes
 
 	if newMemSize > uint64(mem.Len()) {
 		square := newMemSizeWords * newMemSizeWords
@@ -57,6 +62,7 @@ func memoryGasCost(mem *Memory, newMemSize uint64) (uint64, error) {
 // as argument:
 // CALLDATACOPY (stack position 2)
 // CODECOPY (stack position 2)
+// MCOPY (stack position 2)
 // EXTCODECOPY (stack position 3)
 // RETURNDATACOPY (stack position 2)
 func memoryCopierGas(stackpos int) gasFunc {
@@ -86,6 +92,7 @@ func memoryCopierGas(stackpos int) gasFunc {
 var (
 	gasCallDataCopy   = memoryCopierGas(2)
 	gasCodeCopy       = memoryCopierGas(2)
+	gasMcopy          = memoryCopierGas(2)
 	gasExtCodeCopy    = memoryCopierGas(3)
 	gasReturnDataCopy = memoryCopierGas(2)
 )
@@ -121,6 +128,14 @@ func makeGasLog(n uint64) gasFunc {
 }
 
 func gasKeccak256(qrvm *QRVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	return gasKeccak(stack, mem, memorySize, params.Keccak256WordGas)
+}
+
+func gasKeccak512(qrvm *QRVM, contract *Contract, stack *Stack, mem *Memory, memorySize uint64) (uint64, error) {
+	return gasKeccak(stack, mem, memorySize, params.Keccak512WordGas)
+}
+
+func gasKeccak(stack *Stack, mem *Memory, memorySize, perWord uint64) (uint64, error) {
 	gas, err := memoryGasCost(mem, memorySize)
 	if err != nil {
 		return 0, err
@@ -129,7 +144,7 @@ func gasKeccak256(qrvm *QRVM, contract *Contract, stack *Stack, mem *Memory, mem
 	if overflow {
 		return 0, ErrGasUintOverflow
 	}
-	if wordGas, overflow = math.SafeMul(toWordSize(wordGas), params.Keccak256WordGas); overflow {
+	if wordGas, overflow = math.SafeMul(toWordSize(wordGas), perWord); overflow {
 		return 0, ErrGasUintOverflow
 	}
 	if gas, overflow = math.SafeAdd(gas, wordGas); overflow {
@@ -179,7 +194,7 @@ func gasCreate2Eip3860(qrvm *QRVM, contract *Contract, stack *Stack, mem *Memory
 		return 0, ErrGasUintOverflow
 	}
 	// Since size <= params.MaxInitCodeSize, these multiplication cannot overflow
-	moreGas := (params.InitCodeWordGas + params.Keccak256WordGas) * toWordSize(size)
+	moreGas := (params.InitCodeWordGas + params.Keccak512WordGas) * toWordSize(size)
 	if gas, overflow = math.SafeAdd(gas, moreGas); overflow {
 		return 0, ErrGasUintOverflow
 	}
@@ -190,7 +205,7 @@ func gasExpEIP158(qrvm *QRVM, contract *Contract, stack *Stack, mem *Memory, mem
 	expByteLen := uint64((stack.data[stack.len()-2].BitLen() + 7) / 8)
 
 	var (
-		gas      = expByteLen * params.ExpByteEIP158 // no overflow check required. Max is 512 * ExpByte gas
+		gas      = expByteLen * params.ExpByteEIP158 // no overflow check required. Max is one VM word * ExpByte gas
 		overflow bool
 	)
 	if gas, overflow = math.SafeAdd(gas, params.ExpGas); overflow {

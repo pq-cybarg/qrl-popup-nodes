@@ -17,12 +17,8 @@
 package core
 
 import (
-	crand "crypto/rand"
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
-	mrand "math/rand"
 	"sync/atomic"
 	"time"
 
@@ -48,9 +44,9 @@ const (
 // HeaderChain is responsible for maintaining the header chain including the
 // header query and updating.
 //
-// The components maintained by headerchain includes: (1) total difficulty
-// (2) header (3) block hash -> number mapping (4) canonical number -> hash mapping
-// and (5) head header flag.
+// The components maintained by headerchain includes: (1) header
+// (2) block hash -> number mapping (3) canonical number -> hash mapping
+// and (4) head header flag.
 //
 // It is not thread safe either, the encapsulating chain structures should do
 // the necessary mutex locking/unlocking.
@@ -59,33 +55,26 @@ type HeaderChain struct {
 	chainDb       qrldb.Database
 	genesisHeader *types.Header
 
-	currentHeader     atomic.Value // Current head of the header chain (may be above the block chain!)
-	currentHeaderHash common.Hash  // Hash of the current head of the header chain (prevent recomputing all the time)
+	currentHeader     atomic.Value   // Current head of the header chain (may be above the block chain!)
+	currentHeaderHash common.Hash512 // Hash of the current head of the header chain (prevent recomputing all the time)
 
-	headerCache *lru.Cache[common.Hash, *types.Header]
-	numberCache *lru.Cache[common.Hash, uint64] // most recent block numbers
+	headerCache *lru.Cache[common.Hash512, *types.Header]
+	numberCache *lru.Cache[common.Hash512, uint64] // most recent block numbers
 
 	procInterrupt func() bool
 
-	rand   *mrand.Rand
 	engine consensus.Engine
 }
 
 // NewHeaderChain creates a new HeaderChain structure. ProcInterrupt points
 // to the parent's interrupt semaphore.
 func NewHeaderChain(chainDb qrldb.Database, config *params.ChainConfig, engine consensus.Engine, procInterrupt func() bool) (*HeaderChain, error) {
-	// Seed a fast but crypto originating random generator
-	seed, err := crand.Int(crand.Reader, big.NewInt(math.MaxInt64))
-	if err != nil {
-		return nil, err
-	}
 	hc := &HeaderChain{
 		config:        config,
 		chainDb:       chainDb,
-		headerCache:   lru.NewCache[common.Hash, *types.Header](headerCacheLimit),
-		numberCache:   lru.NewCache[common.Hash, uint64](numberCacheLimit),
+		headerCache:   lru.NewCache[common.Hash512, *types.Header](headerCacheLimit),
+		numberCache:   lru.NewCache[common.Hash512, uint64](numberCacheLimit),
 		procInterrupt: procInterrupt,
-		rand:          mrand.New(mrand.NewSource(seed.Int64())),
 		engine:        engine,
 	}
 	hc.genesisHeader = hc.GetHeaderByNumber(0)
@@ -93,7 +82,7 @@ func NewHeaderChain(chainDb qrldb.Database, config *params.ChainConfig, engine c
 		return nil, ErrNoGenesis
 	}
 	hc.currentHeader.Store(hc.genesisHeader)
-	if head := rawdb.ReadHeadBlockHash(chainDb); head != (common.Hash{}) {
+	if head := rawdb.ReadHeadBlockHash(chainDb); head != (common.Hash512{}) {
 		if chead := hc.GetHeaderByHash(head); chead != nil {
 			hc.currentHeader.Store(chead)
 		}
@@ -105,7 +94,7 @@ func NewHeaderChain(chainDb qrldb.Database, config *params.ChainConfig, engine c
 
 // GetBlockNumber retrieves the block number belonging to the given hash
 // from the cache or database
-func (hc *HeaderChain) GetBlockNumber(hash common.Hash) *uint64 {
+func (hc *HeaderChain) GetBlockNumber(hash common.Hash512) *uint64 {
 	if cached, ok := hc.numberCache.Get(hash); ok {
 		return &cached
 	}
@@ -120,7 +109,7 @@ type headerWriteResult struct {
 	status     WriteStatus
 	ignored    int
 	imported   int
-	lastHash   common.Hash
+	lastHash   common.Hash512
 	lastHeader *types.Header
 }
 
@@ -145,7 +134,7 @@ func (hc *HeaderChain) Reorg(headers []*types.Header) error {
 		// Delete any canonical number assignments above the new head
 		for i := last.Number.Uint64() + 1; ; i++ {
 			hash := rawdb.ReadCanonicalHash(hc.chainDb, i)
-			if hash == (common.Hash{}) {
+			if hash == (common.Hash512{}) {
 				break
 			}
 			rawdb.DeleteCanonicalHash(batch, i)
@@ -207,7 +196,7 @@ func (hc *HeaderChain) WriteHeaders(headers []*types.Header) (int, error) {
 		batch       = hc.chainDb.NewBatch()
 	)
 	for i, header := range headers {
-		var hash common.Hash
+		var hash common.Hash512
 		// The headers have already been validated at this point, so we already
 		// know that it's a contiguous chain, where
 		// headers[i].Hash() == headers[i+1].ParentHash
@@ -242,12 +231,11 @@ func (hc *HeaderChain) WriteHeaders(headers []*types.Header) (int, error) {
 }
 
 // writeHeadersAndSetHead writes a batch of block headers and applies the last
-// header as the chain head if the fork choicer says it's ok to update the chain.
+// header as the chain head.
 // Note: This method is not concurrent-safe with inserting blocks simultaneously
 // into the chain, as side effects caused by reorganisations cannot be emulated
 // without the real blocks. Hence, writing headers directly should only be done
-// in two scenarios: pure-header mode of operation (light clients), or properly
-// separated header/block phases (non-archive clients).
+// with properly separated header/block phases (non-archive clients).
 func (hc *HeaderChain) writeHeadersAndSetHead(headers []*types.Header) (*headerWriteResult, error) {
 	inserted, err := hc.WriteHeaders(headers)
 	if err != nil {
@@ -320,8 +308,8 @@ func (hc *HeaderChain) ValidateHeaderChain(chain []*types.Header) (int, error) {
 // This insert is all-or-nothing. If this returns an error, no headers were written,
 // otherwise they were all processed successfully.
 //
-// The returned 'write status' says if the inserted headers are part of the canonical chain
-// or a side chain.
+// The returned 'write status' says if the inserted headers were applied to the
+// canonical chain or were already part of it.
 func (hc *HeaderChain) InsertHeaderChain(chain []*types.Header, start time.Time) (WriteStatus, error) {
 	if hc.procInterrupt() {
 		return 0, errors.New("aborted")
@@ -353,16 +341,16 @@ func (hc *HeaderChain) InsertHeaderChain(chain []*types.Header, start time.Time)
 // number of blocks to be individually checked before we reach the canonical chain.
 //
 // Note: ancestor == 0 returns the same block, 1 returns its parent and so on.
-func (hc *HeaderChain) GetAncestor(hash common.Hash, number, ancestor uint64, maxNonCanonical *uint64) (common.Hash, uint64) {
+func (hc *HeaderChain) GetAncestor(hash common.Hash512, number, ancestor uint64, maxNonCanonical *uint64) (common.Hash512, uint64) {
 	if ancestor > number {
-		return common.Hash{}, 0
+		return common.Hash512{}, 0
 	}
 	if ancestor == 1 {
 		// in this case it is cheaper to just read the header
 		if header := hc.GetHeader(hash, number); header != nil {
 			return header.ParentHash, number - 1
 		}
-		return common.Hash{}, 0
+		return common.Hash512{}, 0
 	}
 	for ancestor != 0 {
 		if rawdb.ReadCanonicalHash(hc.chainDb, number) == hash {
@@ -373,13 +361,13 @@ func (hc *HeaderChain) GetAncestor(hash common.Hash, number, ancestor uint64, ma
 			}
 		}
 		if *maxNonCanonical == 0 {
-			return common.Hash{}, 0
+			return common.Hash512{}, 0
 		}
 		*maxNonCanonical--
 		ancestor--
 		header := hc.GetHeader(hash, number)
 		if header == nil {
-			return common.Hash{}, 0
+			return common.Hash512{}, 0
 		}
 		hash = header.ParentHash
 		number--
@@ -389,7 +377,7 @@ func (hc *HeaderChain) GetAncestor(hash common.Hash, number, ancestor uint64, ma
 
 // GetHeader retrieves a block header from the database by hash and number,
 // caching it if found.
-func (hc *HeaderChain) GetHeader(hash common.Hash, number uint64) *types.Header {
+func (hc *HeaderChain) GetHeader(hash common.Hash512, number uint64) *types.Header {
 	// Short circuit if the header's already in the cache, retrieve otherwise
 	if header, ok := hc.headerCache.Get(hash); ok {
 		return header
@@ -405,7 +393,7 @@ func (hc *HeaderChain) GetHeader(hash common.Hash, number uint64) *types.Header 
 
 // GetHeaderByHash retrieves a block header from the database by hash, caching it if
 // found.
-func (hc *HeaderChain) GetHeaderByHash(hash common.Hash) *types.Header {
+func (hc *HeaderChain) GetHeaderByHash(hash common.Hash512) *types.Header {
 	number := hc.GetBlockNumber(hash)
 	if number == nil {
 		return nil
@@ -415,8 +403,8 @@ func (hc *HeaderChain) GetHeaderByHash(hash common.Hash) *types.Header {
 
 // HasHeader checks if a block header is present in the database or not.
 // In theory, if header is present in the database, all relative components
-// like td and hash->number should be present too.
-func (hc *HeaderChain) HasHeader(hash common.Hash, number uint64) bool {
+// like hash->number should be present too.
+func (hc *HeaderChain) HasHeader(hash common.Hash512, number uint64) bool {
 	if hc.numberCache.Contains(hash) || hc.headerCache.Contains(hash) {
 		return true
 	}
@@ -427,7 +415,7 @@ func (hc *HeaderChain) HasHeader(hash common.Hash, number uint64) bool {
 // caching it (associated with its hash) if found.
 func (hc *HeaderChain) GetHeaderByNumber(number uint64) *types.Header {
 	hash := rawdb.ReadCanonicalHash(hc.chainDb, number)
-	if hash == (common.Hash{}) {
+	if hash == (common.Hash512{}) {
 		return nil
 	}
 	return hc.GetHeader(hash, number)
@@ -451,7 +439,7 @@ func (hc *HeaderChain) GetHeadersFrom(number, count uint64) []rlp.RawValue {
 	var headers []rlp.RawValue
 	// If we have some of the headers in cache already, use that before going to db.
 	hash := rawdb.ReadCanonicalHash(hc.chainDb, number)
-	if hash == (common.Hash{}) {
+	if hash == (common.Hash512{}) {
 		return nil
 	}
 	for count > 0 {
@@ -472,7 +460,7 @@ func (hc *HeaderChain) GetHeadersFrom(number, count uint64) []rlp.RawValue {
 	return headers
 }
 
-func (hc *HeaderChain) GetCanonicalHash(number uint64) common.Hash {
+func (hc *HeaderChain) GetCanonicalHash(number uint64) common.Hash512 {
 	return rawdb.ReadCanonicalHash(hc.chainDb, number)
 }
 
@@ -499,7 +487,7 @@ type (
 
 	// DeleteBlockContentCallback is a callback function that is called by SetHead
 	// before each header is deleted.
-	DeleteBlockContentCallback func(qrldb.KeyValueWriter, common.Hash, uint64)
+	DeleteBlockContentCallback func(qrldb.KeyValueWriter, common.Hash512, uint64)
 )
 
 // SetHead rewinds the local chain to a new head. Everything above the new head
@@ -531,7 +519,7 @@ func (hc *HeaderChain) setHead(headBlock uint64, headTime uint64, updateFn Updat
 		log.Crit("Rejecting genesis rewind via timestamp", "target", headTime, "genesis", hc.genesisHeader.Time)
 	}
 	var (
-		parentHash common.Hash
+		parentHash common.Hash512
 		batch      = hc.chainDb.NewBatch()
 		origin     = true
 	)
@@ -622,9 +610,3 @@ func (hc *HeaderChain) Config() *params.ChainConfig { return hc.config }
 
 // Engine retrieves the header chain's consensus engine.
 func (hc *HeaderChain) Engine() consensus.Engine { return hc.engine }
-
-// GetBlock implements consensus.ChainReader, and returns nil for every input as
-// a header chain does not have blocks available for retrieval.
-func (hc *HeaderChain) GetBlock(hash common.Hash, number uint64) *types.Block {
-	return nil
-}

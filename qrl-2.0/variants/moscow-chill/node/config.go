@@ -32,12 +32,10 @@ import (
 )
 
 const (
-	datadirPrivateKey      = "nodekey"            // Path within the datadir to the node's private key
-	datadirJWTKey          = "jwtsecret"          // Path within the datadir to the node's jwt secret
-	datadirDefaultKeyStore = "keystore"           // Path within the datadir to the keystore
-	datadirStaticNodes     = "static-nodes.json"  // Path within the datadir to the static node list
-	datadirTrustedNodes    = "trusted-nodes.json" // Path within the datadir to the trusted node list
-	datadirNodeDatabase    = "nodes"              // Path within the datadir to store the node infos
+	datadirPrivateKey      = "nodekey"   // Path within the datadir to the node's private key
+	datadirJWTKey          = "jwtsecret" // Path within the datadir to the node's jwt secret
+	datadirDefaultKeyStore = "keystore"  // Path within the datadir to the keystore
+	datadirNodeDatabase    = "nodes"     // Path within the datadir to store the node infos
 )
 
 // Config represents a small collection of configuration values to fine tune the
@@ -176,6 +174,18 @@ type Config struct {
 	// Requests using ip address directly are not affected
 	GraphQLVirtualHosts []string `toml:",omitempty"`
 
+	// GraphQLMaxConcurrent limits complete GraphQL operations through response
+	// writing, independently of RPC log admission (0 = unlimited).
+	GraphQLMaxConcurrent int
+
+	// GraphQLMaxWork limits resolver calls, list expansion and log scan work per
+	// GraphQL operation (0 = unlimited).
+	GraphQLMaxWork int
+
+	// GraphQLMaxRetainedBytes limits estimated backend data retained per GraphQL
+	// operation, independently of response byte limits (0 = unlimited).
+	GraphQLMaxRetainedBytes int
+
 	// Logger is a custom logger to use with the p2p.Server.
 	Logger log.Logger `toml:",omitempty"`
 
@@ -184,6 +194,9 @@ type Config struct {
 
 	// BatchResponseMaxSize is the maximum number of bytes returned from a batched rpc call.
 	BatchResponseMaxSize int `toml:",omitempty"`
+
+	// HTTPBodyLimit is the maximum size (in bytes) of an HTTP request body.
+	HTTPBodyLimit int `toml:",omitempty"`
 
 	// JWTSecret is the path to the hex-encoded jwt secret.
 	JWTSecret string `toml:",omitempty"`
@@ -264,12 +277,6 @@ func (c *Config) WSEndpoint() string {
 func DefaultWSEndpoint() string {
 	config := &Config{WSHost: DefaultWSHost, WSPort: DefaultWSPort}
 	return config.WSEndpoint()
-}
-
-// ExtRPCEnabled returns the indicator whether node enables the external
-// RPC(http, ws or graphql).
-func (c *Config) ExtRPCEnabled() bool {
-	return c.HTTPHost != "" || c.WSHost != ""
 }
 
 // NodeName returns the devp2p node identifier.
@@ -389,7 +396,7 @@ func (c *Config) GetKeyStoreDir() (string, bool, error) {
 	isEphemeral := false
 	if keydir == "" {
 		// There is no datadir.
-		keydir, err = os.MkdirTemp("", "go-ethereum-keystore")
+		keydir, err = os.MkdirTemp("", "go-qrl-keystore")
 		isEphemeral = true
 	}
 

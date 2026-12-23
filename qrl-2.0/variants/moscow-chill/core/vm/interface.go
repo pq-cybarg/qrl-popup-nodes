@@ -21,7 +21,6 @@ import (
 
 	"github.com/theQRL/go-qrl/common"
 	"github.com/theQRL/go-qrl/core/types"
-	"github.com/theQRL/go-qrl/params"
 )
 
 // StateDB is a QRVM database for full state querying.
@@ -35,7 +34,7 @@ type StateDB interface {
 	GetNonce(common.Address) uint64
 	SetNonce(common.Address, uint64)
 
-	GetCodeHash(common.Address) common.Hash
+	GetCodeHash(common.Address) common.Hash512
 	GetCode(common.Address) []byte
 	SetCode(common.Address, []byte)
 	GetCodeSize(common.Address) int
@@ -44,42 +43,32 @@ type StateDB interface {
 	SubRefund(uint64)
 	GetRefund() uint64
 
-	GetCommittedState(common.Address, common.Hash) common.StorageValue64
-	GetState(common.Address, common.Hash) common.StorageValue64
-	SetState(common.Address, common.Hash, common.StorageValue64)
+	GetCommittedState(common.Address, common.Hash512) common.StorageValue64
+	GetState(common.Address, common.Hash512) common.StorageValue64
+	SetState(common.Address, common.Hash512, common.StorageValue64)
+
+	GetTransientState(addr common.Address, key common.Hash512) common.StorageValue64
+	SetTransientState(addr common.Address, key common.Hash512, value common.StorageValue64)
 
 	// Exist reports whether the given account exists in state.
-	// Notably this should also return true for self-destructed accounts.
 	Exist(common.Address) bool
 	// Empty returns whether the given account is empty. Empty
 	// is defined according to EIP161 (balance = nonce = code = 0).
 	Empty(common.Address) bool
 
 	AddressInAccessList(addr common.Address) bool
-	SlotInAccessList(addr common.Address, slot common.Hash) (addressOk bool, slotOk bool)
+	SlotInAccessList(addr common.Address, slot common.Hash512) (addressOk bool, slotOk bool)
 	// AddAddressToAccessList adds the given address to the access list. This operation is safe to perform
 	// even if the feature/fork is not active yet
 	AddAddressToAccessList(addr common.Address)
 	// AddSlotToAccessList adds the given (address,slot) to the access list. This operation is safe to perform
 	// even if the feature/fork is not active yet
-	AddSlotToAccessList(addr common.Address, slot common.Hash)
-	Prepare(rules params.Rules, sender, coinbase common.Address, dest *common.Address, precompiles []common.Address, txAccesses types.AccessList)
+	AddSlotToAccessList(addr common.Address, slot common.Hash512)
+	Prepare(sender, coinbase common.Address, dest *common.Address, precompiles []common.Address, txAccesses types.AccessList)
 
 	RevertToSnapshot(int)
 	Snapshot() int
 
 	AddLog(*types.Log)
-	AddPreimage(common.Hash, []byte)
-}
-
-// CallContext provides a basic interface for the QRVM calling conventions. The QRVM
-// depends on this context being implemented for doing subcalls and initialising new QRVM contracts.
-type CallContext interface {
-	// Call calls another contract.
-	Call(env *QRVM, me ContractRef, addr common.Address, data []byte, gas, value *big.Int) ([]byte, error)
-	// DelegateCall takes another contracts code and execute within our own context.
-	// Sender and value are propagated from parent to child scope.
-	DelegateCall(env *QRVM, me ContractRef, addr common.Address, data []byte, gas *big.Int) ([]byte, error)
-	// Create creates a new contract
-	Create(env *QRVM, me ContractRef, data []byte, gas, value *big.Int) ([]byte, common.Address, error)
+	AddPreimage(common.Hash512, []byte)
 }

@@ -35,7 +35,7 @@ import (
 )
 
 var typesStandard = apitypes.Types{
-	"EIP712Domain": {
+	"QRLTypedDataDomain": {
 		{
 			Name: "name",
 			Type: "string",
@@ -82,7 +82,7 @@ var typesStandard = apitypes.Types{
 var jsonTypedData = `
     {
       "types": {
-        "EIP712Domain": [
+        "QRLTypedDataDomain": [
           {
             "name": "name",
             "type": "string"
@@ -250,7 +250,7 @@ func TestDomainChainId(t *testing.T) {
 	t.Parallel()
 	withoutChainID := apitypes.TypedData{
 		Types: apitypes.Types{
-			"EIP712Domain": []apitypes.Type{
+			"QRLTypedDataDomain": []apitypes.Type{
 				{Name: "name", Type: "string"},
 			},
 		},
@@ -263,12 +263,12 @@ func TestDomainChainId(t *testing.T) {
 		t.Errorf("Expected the chainId key to not be present in the domain map")
 	}
 	// should encode successfully
-	if _, err := withoutChainID.HashStruct("EIP712Domain", withoutChainID.Domain.Map()); err != nil {
+	if _, err := withoutChainID.HashStruct("QRLTypedDataDomain", withoutChainID.Domain.Map()); err != nil {
 		t.Errorf("Expected the typedData to encode the domain successfully, got %v", err)
 	}
 	withChainID := apitypes.TypedData{
 		Types: apitypes.Types{
-			"EIP712Domain": []apitypes.Type{
+			"QRLTypedDataDomain": []apitypes.Type{
 				{Name: "name", Type: "string"},
 				{Name: "chainId", Type: "uint256"},
 			},
@@ -283,7 +283,7 @@ func TestDomainChainId(t *testing.T) {
 		t.Errorf("Expected the chainId key be present in the domain map")
 	}
 	// should encode successfully
-	if _, err := withChainID.HashStruct("EIP712Domain", withChainID.Domain.Map()); err != nil {
+	if _, err := withChainID.HashStruct("QRLTypedDataDomain", withChainID.Domain.Map()); err != nil {
 		t.Errorf("Expected the typedData to encode the domain successfully, got %v", err)
 	}
 }
@@ -295,24 +295,55 @@ func TestHashStruct(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainHash := fmt.Sprintf("0x%s", common.Bytes2Hex(hash))
-	if mainHash != "0xeffdb2572b96cf174446b4b5e29ea4cdfe99bdc1062c0e74d3f0f02d0e3627df" {
+	if mainHash != "0xe370bc9dccb9f5e255c16f93fe21462d6d9452e91dda999a99234aefc1cb6d2ccbdbc4c42f8893cee46d8613e6fe09da59df44b1af8703e6863d217b0755219d" {
 		t.Errorf("Expected different hashStruct result (got %s)", mainHash)
 	}
 
-	hash, err = typedData.HashStruct("EIP712Domain", typedData.Domain.Map())
+	hash, err = typedData.HashStruct("QRLTypedDataDomain", typedData.Domain.Map())
 	if err != nil {
 		t.Error(err)
 	}
 	domainHash := fmt.Sprintf("0x%s", common.Bytes2Hex(hash))
-	if domainHash != "0x924f059b0a641eed4ccf8aa0493fae0c3da1608bc27d6f3c1153c630564c2ceb" {
+	if domainHash != "0xf5eef2263c83a3f2f06da2c554c2ad521c22bbc8a40e87f9309d3e2794ef4c9bbd395d7a7c24e6eee10d476e317ecffe180bacee7c9b575af9d7b2a053966a6b" {
 		t.Errorf("Expected different domain hashStruct result (got %s)", domainHash)
+	}
+}
+
+func TestTypedDataAndHashGolden(t *testing.T) {
+	t.Parallel()
+	typedData := apitypes.TypedData{
+		Types: apitypes.Types{
+			"QRLTypedDataDomain": {
+				{Name: "name", Type: "string"},
+			},
+			"WideValues": {
+				{Name: "amount", Type: "uint512"},
+				{Name: "payload", Type: "bytes64"},
+			},
+		},
+		PrimaryType: "WideValues",
+		Domain: apitypes.TypedDataDomain{
+			Name: "QRL VM64 Golden",
+		},
+		Message: apitypes.TypedDataMessage{
+			"amount":  "0x" + strings.Repeat("fedcba9876543210", 8),
+			"payload": "0x" + strings.Repeat("0123456789abcdef", 8),
+		},
+	}
+
+	digest, _, err := apitypes.TypedDataAndHash(typedData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := hexutil.Encode(digest), "0x180a5742699d8d2d3bcc738c7f9fc5e21a2da1968dd366d8daf259cf765669b9c104286d211c20252850a7be05c9cdc3102ff023b2f1ed656794bdebd3075cb6"; got != want {
+		t.Fatalf("unexpected VM64 typed-data digest: got %s, want %s", got, want)
 	}
 }
 
 func TestEncodeType(t *testing.T) {
 	t.Parallel()
-	domainTypeEncoding := string(typedData.EncodeType("EIP712Domain"))
-	if domainTypeEncoding != "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)" {
+	domainTypeEncoding := string(typedData.EncodeType("QRLTypedDataDomain"))
+	if domainTypeEncoding != "QRLTypedDataDomain(string name,string version,uint256 chainId,address verifyingContract)" {
 		t.Errorf("Expected different encodeType result (got %s)", domainTypeEncoding)
 	}
 
@@ -320,12 +351,17 @@ func TestEncodeType(t *testing.T) {
 	if mailTypeEncoding != "Mail(Person from,Person to,string contents)Person(string name,address wallet)" {
 		t.Errorf("Expected different encodeType result (got %s)", mailTypeEncoding)
 	}
+
+	emptyTypedData := apitypes.TypedData{Types: apitypes.Types{"Empty": {}}}
+	if emptyTypeEncoding := string(emptyTypedData.EncodeType("Empty")); emptyTypeEncoding != "Empty()" {
+		t.Errorf("Expected empty type encoding Empty() (got %s)", emptyTypeEncoding)
+	}
 }
 
 func TestTypeHash(t *testing.T) {
 	t.Parallel()
 	mailTypeHash := fmt.Sprintf("0x%s", common.Bytes2Hex(typedData.TypeHash(typedData.PrimaryType)))
-	if mailTypeHash != "0xa0cedeb2dc280ba39b857546d74f5549c3a1d7bdc2dd96bf881f76108e23dac2" {
+	if mailTypeHash != "0xab53b384308bf54bed3f12b9d6a8fe8365a7e017bef0d96da911c1cb4e99f8ee1b73ed385368962acb062e8484c2e437ba4d953ca6309d8e62ed2955f0f8fd82" {
 		t.Errorf("Expected different typeHash result (got %s)", mailTypeHash)
 	}
 }
@@ -337,7 +373,7 @@ func TestEncodeData(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataEncoding := fmt.Sprintf("0x%s", common.Bytes2Hex(hash))
-	if dataEncoding != "0xa0cedeb2dc280ba39b857546d74f5549c3a1d7bdc2dd96bf881f76108e23dac2f888d4475c55744d89f6b79a6379db848638f3413c2fc14e12365fe5d631d900c4820e22bb4840c5fd1609ee923f74d281c863bd07b0933743bced0b7c5381dcb5aadf3154a261abdd9086fc627b61efca26ae5702701d05cd2305f7c52a2fc8" {
+	if dataEncoding != "0xab53b384308bf54bed3f12b9d6a8fe8365a7e017bef0d96da911c1cb4e99f8ee1b73ed385368962acb062e8484c2e437ba4d953ca6309d8e62ed2955f0f8fd82fc18f14827fa0314a22dfdcb9f420a2ccab472c590a2206a51ee98436e09dcd7212f454328c6ca6ac0d2c3c89ca3e54c6aef92afadb5b2bcbb60f0d9fb329339adcc70bd4fe844420a71fa7d0288981d4ebcc98b233eab60909bd2d9781a707706b43a21e190f6e1beff5d99fd19c8ce72659968da46900f390a01fc6a9848bb77d4cb687f9c10132ed9fc2450cfa675bc9c8f25c510af3f63469cd999c2350fd77aca1854fb055b51d6b6a6ea891ab79b6ee2da494af20d40f4932aef3d61f7" {
 		t.Errorf("Expected different encodeData result (got %s)", dataEncoding)
 	}
 }
@@ -359,7 +395,7 @@ func TestFormatter(t *testing.T) {
 }
 
 func sign(typedData apitypes.TypedData) ([]byte, []byte, error) {
-	domainSeparator, err := typedData.HashStruct("EIP712Domain", typedData.Domain.Map())
+	domainSeparator, err := typedData.HashStruct("QRLTypedDataDomain", typedData.Domain.Map())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,7 +404,7 @@ func sign(typedData apitypes.TypedData) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	rawData := fmt.Appendf(nil, "\x19\x01%s%s", string(domainSeparator), string(typedDataHash))
-	sighash := crypto.Keccak256(rawData)
+	sighash := crypto.Keccak512(rawData)
 	return typedDataHash, sighash, nil
 }
 
@@ -427,7 +463,7 @@ func TestFuzzerFiles(t *testing.T) {
 			t.Errorf("Test %d, file %v, json unmarshalling failed: %v", i, fInfo.Name(), err)
 			continue
 		}
-		_, err = typedData.EncodeData("EIP712Domain", typedData.Domain.Map(), 1)
+		_, err = typedData.EncodeData("QRLTypedDataDomain", typedData.Domain.Map(), 1)
 		if verbose && err != nil {
 			t.Logf("%d, EncodeData[1] err: %v\n", i, err)
 		}
@@ -442,7 +478,7 @@ func TestFuzzerFiles(t *testing.T) {
 var complexTypedData = `
 {
     "types": {
-        "EIP712Domain": [
+        "QRLTypedDataDomain": [
             {
                 "name": "chainId",
                 "type": "uint256"
@@ -584,7 +620,7 @@ func TestComplexTypedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expSigHash := common.FromHex("0xac3c843be9142fd326260349ab779f913083bb1b0d1d80010b55c3cd8d1e01eb")
+	expSigHash := common.FromHex("0x9c1030fe680339fdb2cf11e516431f0db2df41cc4f91710bc544243bc9e7a3ed0c1f576ae170ed6ab072c5bea6befb424c857603a3009f69baccc9f5dbf65345")
 	if !bytes.Equal(expSigHash, sighash) {
 		t.Fatalf("Error, got %x, wanted %x", sighash, expSigHash)
 	}
@@ -593,7 +629,7 @@ func TestComplexTypedData(t *testing.T) {
 var complexTypedDataLCRefType = `
 {
     "types": {
-        "EIP712Domain": [
+        "QRLTypedDataDomain": [
             {
                 "name": "chainId",
                 "type": "uint256"
@@ -735,7 +771,7 @@ func TestComplexTypedDataWithLowercaseReftype(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expSigHash := common.FromHex("0x4f36ab9b7b50c6e7e91017a569cdfe8e4d8adb5e0901cb27f3d845879a8e5141")
+	expSigHash := common.FromHex("0xfaee4c3539e0575f6df2088051a06bb7c30293ab9dcee617065735f170fcd6d910b1d143b39fc5b142ea882aa3a8b4035cc74edc4e7ae98da8580885ca994f0c")
 	if !bytes.Equal(expSigHash, sighash) {
 		t.Fatalf("Error, got %x, wanted %x", sighash, expSigHash)
 	}

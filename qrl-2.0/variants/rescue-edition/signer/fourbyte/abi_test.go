@@ -25,6 +25,7 @@ import (
 
 	"github.com/theQRL/go-qrl/accounts/abi"
 	"github.com/theQRL/go-qrl/common"
+	"github.com/theQRL/go-qrl/signer/core/apitypes"
 )
 
 // mustPack packs the given ABI method using the provided JSON spec and returns
@@ -123,9 +124,9 @@ func TestNewUnpacker(t *testing.T) {
 
 func TestCalldataDecoding(t *testing.T) {
 	t.Parallel()
-	// send(uint256)                              : a52c101e
-	// compareAndApprove(address,uint256,uint256) : 751e1079
-	// issue(address[],uint256)                   : 42958b54
+	// send(uint256)                              : e63202bb
+	// compareAndApprove(address,uint256,uint256) : 87584364
+	// issue(address[],uint256)                   : 7d295f93
 	jsondata := `
 [
 	{"type":"function","name":"send","inputs":[{"name":"a","type":"uint256"}]},
@@ -137,10 +138,10 @@ func TestCalldataDecoding(t *testing.T) {
 	// abi.Pack, then derive the corresponding failure cases (truncations,
 	// illegal bool values, mis-aligned lengths) by mutating those payloads.
 	const (
-		sendSpec              = `[{"type":"function","name":"send","inputs":[{"name":"a","type":"uint256"}]}]`
-		compareSpec           = `[{"type":"function","name":"compareAndApprove","inputs":[{"name":"a","type":"address"},{"name":"a","type":"uint256"},{"name":"a","type":"uint256"}]}]`
-		issueSpec             = `[{"type":"function","name":"issue","inputs":[{"name":"a","type":"address[]"},{"name":"a","type":"uint256"}]}]`
-		samSpec               = `[{"type":"function","name":"sam","inputs":[{"name":"a","type":"bytes"},{"name":"a","type":"bool"},{"name":"a","type":"uint256[]"}]}]`
+		sendSpec    = `[{"type":"function","name":"send","inputs":[{"name":"a","type":"uint256"}]}]`
+		compareSpec = `[{"type":"function","name":"compareAndApprove","inputs":[{"name":"a","type":"address"},{"name":"a","type":"uint256"},{"name":"a","type":"uint256"}]}]`
+		issueSpec   = `[{"type":"function","name":"issue","inputs":[{"name":"a","type":"address[]"},{"name":"a","type":"uint256"}]}]`
+		samSpec     = `[{"type":"function","name":"sam","inputs":[{"name":"a","type":"bytes"},{"name":"a","type":"bool"},{"name":"a","type":"uint256[]"}]}]`
 	)
 	addrA := common.Address{0xde, 0xad}
 	addrB := common.Address{0xbe, 0xef}
@@ -157,20 +158,20 @@ func TestCalldataDecoding(t *testing.T) {
 	// Expected failures
 	for i, hexdata := range []string{
 		sendOK + "0000000000000000000000000000000000000000000000000000000000000042", // extra trailing bytes
-		sendOK + "00", // extra single byte
+		sendOK + "00",          // extra single byte
 		sendOK[:len(sendOK)-2], // truncated final byte
-		sendOK[:8],     // selector only
-		"a52c10",
+		sendOK[:8],             // selector only
+		"e63202",
 		"",
 		// Too short
-		"751e10790000000000000000000000000000000000000000000000000000000000000012",
-		"751e1079FFffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		"875843640000000000000000000000000000000000000000000000000000000000000012",
+		"87584364FFffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 		// Not valid multiple of 64-byte slot width
 		"deadbeef" + "00000000000000000000000000000000000000000000000000000000000000",
 		// Too short 'issue'
-		"42958b54" + "00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000042",
+		"7d295f93" + "00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000042",
 		// Too short compareAndApprove (2 slots of 64 bytes instead of 3)
-		"751e1079" +
+		"87584364" +
 			"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
 			"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
 		// sam with illegal bool byte (tampered copy of samOK).
@@ -186,7 +187,7 @@ func TestCalldataDecoding(t *testing.T) {
 		samOK,
 		sendOK,
 		// sendOK with high bits set in the uint256 slot (still a valid encoding).
-		"a52c101e" + "FFffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" +
+		"e63202bb" + "FFffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" +
 			"FFffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 		compareOK,
 		issueOK,
@@ -195,6 +196,49 @@ func TestCalldataDecoding(t *testing.T) {
 		if err != nil {
 			t.Errorf("test %d: unexpected failure on input %s:\n %v (%d bytes) ", i, hexdata, err, len(common.Hex2Bytes(hexdata)))
 		}
+	}
+}
+
+func TestValidateCallDataRequiresABIWordAlignment(t *testing.T) {
+	t.Parallel()
+
+	selector := "send(uint256)"
+	sendSpec := `[{"type":"function","name":"send","inputs":[{"name":"a","type":"uint256"}]}]`
+	want := "Transaction data is not valid ABI (length should be a multiple of 64 (was 32))"
+	tests := []struct {
+		name string
+		data []byte
+		warn bool
+	}{
+		{
+			name: "32 byte tail is not aligned",
+			data: common.Hex2Bytes("e63202bb" + strings.Repeat("00", 32)),
+			warn: true,
+		},
+		{
+			name: "64 byte tail is aligned",
+			data: common.Hex2Bytes(mustPack(t, sendSpec, "send", big.NewInt(0))),
+			warn: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			messages := new(apitypes.ValidationMessages)
+			newEmpty().ValidateCallData(&selector, tt.data, messages)
+
+			var gotWarn bool
+			for _, msg := range messages.Messages {
+				if msg.Typ == apitypes.WARN && msg.Message == want {
+					gotWarn = true
+					break
+				}
+			}
+			if gotWarn != tt.warn {
+				t.Fatalf("alignment warning = %t, want %t in %#v", gotWarn, tt.warn, messages.Messages)
+			}
+		})
 	}
 }
 

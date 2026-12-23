@@ -50,8 +50,8 @@ type allocItemMisc struct {
 }
 
 type allocItemStorageItem struct {
-	Key common.Hash
-	Val common.Hash
+	Key common.StorageKey
+	Val common.StorageValue64
 }
 
 func makelist(g *core.Genesis) []allocItem {

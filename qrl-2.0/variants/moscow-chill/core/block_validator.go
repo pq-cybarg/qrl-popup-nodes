@@ -50,6 +50,10 @@ func NewBlockValidator(config *params.ChainConfig, blockchain *BlockChain, engin
 // ValidateBody verifies the block header's transaction root. The
 // headers are assumed to be already validated at this point.
 func (v *BlockValidator) ValidateBody(block *types.Block) error {
+	// check EIP 7934 RLP-encoded block size cap
+	if block.Size() > params.MaxBlockSize {
+		return ErrBlockOversized
+	}
 	// Check whether the block is already imported.
 	if v.bc.HasBlockAndState(block.Hash(), block.NumberU64()) {
 		return ErrKnownBlock
@@ -62,18 +66,12 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 		return fmt.Errorf("transaction root hash mismatch (header value %x, calculated %x)", header.TxHash, hash)
 	}
 
-	// Withdrawals are present after the Zond fork.
-	if header.WithdrawalsHash != nil {
-		// Withdrawals list must be present in body after Zond.
-		if block.Withdrawals() == nil {
-			return errors.New("missing withdrawals in block body")
-		}
-		if hash := types.DeriveSha(block.Withdrawals(), trie.NewStackTrie(nil)); hash != *header.WithdrawalsHash {
-			return fmt.Errorf("withdrawals root hash mismatch (header value %x, calculated %x)", *header.WithdrawalsHash, hash)
-		}
-	} else if block.Withdrawals() != nil {
-		// Withdrawals are not allowed prior to Zond fork
-		return errors.New("withdrawals present in block body")
+	// Withdrawals list must be present in body.
+	if block.Withdrawals() == nil {
+		return errors.New("missing withdrawals in block body")
+	}
+	if hash := types.DeriveSha(block.Withdrawals(), trie.NewStackTrie(nil)); hash != header.WithdrawalsHash {
+		return fmt.Errorf("withdrawals root hash mismatch (header value %x, calculated %x)", header.WithdrawalsHash, hash)
 	}
 
 	// Ancestor block must be known.
@@ -110,24 +108,4 @@ func (v *BlockValidator) ValidateState(block *types.Block, statedb *state.StateD
 		return fmt.Errorf("invalid merkle root (remote: %x local: %x) dberr: %w", header.Root, root, statedb.Error())
 	}
 	return nil
-}
-
-// CalcGasLimit computes the gas limit of the next block after parent. It aims
-// to keep the baseline gas close to the provided target, and increase it towards
-// the target if the baseline gas is lower.
-func CalcGasLimit(parentGasLimit, desiredLimit uint64) uint64 {
-	delta := parentGasLimit/params.GasLimitBoundDivisor - 1
-	limit := parentGasLimit
-	if desiredLimit < params.MinGasLimit {
-		desiredLimit = params.MinGasLimit
-	}
-	// If we're outside our allowed gas range, we try to hone towards them
-	if limit < desiredLimit {
-		limit = min(parentGasLimit+delta, desiredLimit)
-		return limit
-	}
-	if limit > desiredLimit {
-		limit = max(parentGasLimit-delta, desiredLimit)
-	}
-	return limit
 }

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/theQRL/go-qrl/common"
@@ -34,10 +35,10 @@ type dummyContractRef struct {
 	calledForEach bool
 }
 
-func (dummyContractRef) Address() common.Address     { return common.Address{} }
-func (dummyContractRef) Value() *big.Int             { return new(big.Int) }
-func (dummyContractRef) SetCode(common.Hash, []byte) {}
-func (d *dummyContractRef) ForEachStorage(callback func(key, value common.Hash) bool) {
+func (dummyContractRef) Address() common.Address        { return common.Address{} }
+func (dummyContractRef) Value() *big.Int                { return new(big.Int) }
+func (dummyContractRef) SetCode(common.Hash512, []byte) {}
+func (d *dummyContractRef) ForEachStorage(callback func(key, value common.Hash512) bool) {
 	d.calledForEach = true
 }
 func (d *dummyContractRef) SubBalance(amount *big.Int) {}
@@ -51,10 +52,10 @@ type dummyStatedb struct {
 }
 
 func (*dummyStatedb) GetRefund() uint64 { return 1337 }
-func (*dummyStatedb) GetState(_ common.Address, _ common.Hash) common.StorageValue64 {
+func (*dummyStatedb) GetState(_ common.Address, _ common.Hash512) common.StorageValue64 {
 	return common.StorageValue64{}
 }
-func (*dummyStatedb) SetState(_ common.Address, _ common.Hash, _ common.StorageValue64) {}
+func (*dummyStatedb) SetState(_ common.Address, _ common.Hash512, _ common.StorageValue64) {}
 
 func TestStoreCapture(t *testing.T) {
 	var (
@@ -65,7 +66,7 @@ func TestStoreCapture(t *testing.T) {
 	)
 	statedb.AddAddressToAccessList(contract.Address())
 	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
-	var index common.Hash
+	var index common.Hash512
 	logger.CaptureStart(env, common.Address{}, contract.Address(), false, nil, 0, nil)
 	_, err := env.Interpreter().Run(contract, []byte{}, false)
 	if err != nil {
@@ -75,9 +76,47 @@ func TestStoreCapture(t *testing.T) {
 		t.Fatalf("expected exactly 1 changed value on address %x, got %d", contract.Address(),
 			len(logger.storage[contract.Address()]))
 	}
-	exp := common.BytesToStorageValue64(common.BigToHash(big.NewInt(1)).Bytes())
+	exp := common.BytesToStorageValue64(common.BigToHash512(big.NewInt(1)).Bytes())
 	if logger.storage[contract.Address()][index] != exp {
 		t.Errorf("expected %x, got %x", exp, logger.storage[contract.Address()][index])
+	}
+}
+
+// Tests that storage slots and values in formatted struct logs are both written
+// as 128 hex digits without a 0x prefix.
+func TestFormatLogsStorage(t *testing.T) {
+	logs := formatLogs([]StructLog{{
+		Op: vm.SSTORE,
+		Storage: map[common.Hash512]common.StorageValue64{
+			common.BigToHash512(big.NewInt(1)): common.HexToStorageValue64("0x2a"),
+		},
+	}})
+	blob, err := json.Marshal(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		slot  = strings.Repeat("0", 127) + "1"
+		value = strings.Repeat("0", 126) + "2a"
+		want  = `[{"pc":0,"op":"SSTORE","gas":0,"gasCost":0,"depth":0,"storage":{"` + slot + `":"` + value + `"}}]`
+	)
+	if have := string(blob); have != want {
+		t.Fatalf("mismatched results\n\thave: %v\n\twant: %v", have, want)
+	}
+}
+
+// Tests that log topics are written as 128 hex digits without a 0x prefix.
+func TestWriteLogsTopic(t *testing.T) {
+	var topic common.LogTopic
+	topic[common.LogTopicLength-1] = 0x2a
+
+	var buf strings.Builder
+	WriteLogs(&buf, []*types.Log{{Topics: []common.LogTopic{topic}}})
+
+	want := "LOG1: " + strings.Repeat("0", 128) + " bn=0 txi=0\n" +
+		"00000000  " + strings.Repeat("0", 126) + "2a\n\n"
+	if have := buf.String(); have != want {
+		t.Fatalf("mismatched results\n\thave: %q\n\twant: %q", have, want)
 	}
 }
 

@@ -119,6 +119,13 @@ services:
   gqrl-node1:
     <<: *common-security
     build: *gqrl-build
+    # Tag the compose-built image with the same name the configure.sh
+    # wizard looks for when it runs `gqrl init` pre-flight against
+    # genesis.json. Without this, the init step warns "qrl-gqrl:standard
+    # not found" and silently skips chaindata init, leaving gqrl to
+    # start up against its own hardcoded mainnet genesis (chainId 1)
+    # instead of the configured chain.
+    image: qrl-gqrl:${QRL_VARIANT:-standard}
     container_name: qrl-gqrl-node1
     networks: [qrl-popup]
     volumes:
@@ -165,6 +172,7 @@ services:
   gqrl-node2:
     <<: *common-security
     build: *gqrl-build
+    image: qrl-gqrl:${QRL_VARIANT:-standard}
     container_name: qrl-gqrl-node2
     networks: [qrl-popup]
     volumes:
@@ -206,6 +214,7 @@ services:
   gqrl-node3:
     <<: *common-security
     build: *gqrl-build
+    image: qrl-gqrl:${QRL_VARIANT:-standard}
     container_name: qrl-gqrl-node3
     networks: [qrl-popup]
     volumes:
@@ -247,6 +256,7 @@ services:
   gqrl-node4:
     <<: *common-security
     build: *gqrl-build
+    image: qrl-gqrl:${QRL_VARIANT:-standard}
     container_name: qrl-gqrl-node4
     networks: [qrl-popup]
     volumes:
@@ -307,7 +317,6 @@ services:
       - "--genesis-state=/opt/qrl/config/genesis.ssz"
       - "--execution-endpoint=http://gqrl-node1:9551"
       - "--jwt-secret=/opt/qrl/config/jwtsecret-node1"
-      - "--contract-deployment-block=0"
       - "--interop-executiondata-votes"
       - "--disable-staking-contract-check"
       - "--minimum-peers-per-subnet=0"
@@ -395,7 +404,6 @@ services:
       - "--genesis-state=/opt/qrl/config/genesis.ssz"
       - "--execution-endpoint=http://gqrl-node2:9551"
       - "--jwt-secret=/opt/qrl/config/jwtsecret-node2"
-      - "--contract-deployment-block=0"
       - "--interop-executiondata-votes"
       - "--disable-staking-contract-check"
       - "--minimum-peers-per-subnet=0"
@@ -443,7 +451,6 @@ services:
       - "--genesis-state=/opt/qrl/config/genesis.ssz"
       - "--execution-endpoint=http://gqrl-node3:9551"
       - "--jwt-secret=/opt/qrl/config/jwtsecret-node3"
-      - "--contract-deployment-block=0"
       - "--interop-executiondata-votes"
       - "--disable-staking-contract-check"
       - "--minimum-peers-per-subnet=0"
@@ -491,7 +498,6 @@ services:
       - "--genesis-state=/opt/qrl/config/genesis.ssz"
       - "--execution-endpoint=http://gqrl-node4:9551"
       - "--jwt-secret=/opt/qrl/config/jwtsecret-node4"
-      - "--contract-deployment-block=0"
       - "--interop-executiondata-votes"
       - "--disable-staking-contract-check"
       - "--minimum-peers-per-subnet=0"

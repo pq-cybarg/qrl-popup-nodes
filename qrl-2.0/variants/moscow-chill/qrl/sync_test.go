@@ -88,9 +88,20 @@ func testSnapSyncDisabling(t *testing.T, qrlVer uint, snapVer uint) {
 	if err := empty.handler.downloader.BeaconSync(downloader.SnapSync, full.chain.CurrentBlock(), nil); err != nil {
 		t.Fatal("sync failed:", err)
 	}
-	empty.handler.enableSyncedFeatures()
+	// Snap sync and mode switching happen asynchronously, poll for completion.
+	timeout := time.NewTimer(15 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer timeout.Stop()
+	defer tick.Stop()
 
-	if empty.handler.snapSync.Load() {
-		t.Fatalf("snap sync not disabled after successful synchronisation")
+	for {
+		select {
+		case <-timeout.C:
+			t.Fatalf("snap sync not disabled after successful synchronisation")
+		case <-tick.C:
+			if empty.handler.synced.Load() && !empty.handler.snapSync.Load() {
+				return
+			}
+		}
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +131,7 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			code: 400,
 		},
 		{
-			body: `{"query": "{bleh{number}}","variables": null}"`,
+			body: `{"query": "{bleh{number}}","variables": null}`,
 			want: `{"errors":[{"message":"Cannot query field \"bleh\" on type \"Query\".","locations":[{"line":1,"column":2}]}]}`,
 			code: 400,
 		},
@@ -145,6 +146,11 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			body: `{"query": "{block {number call (data : {from : \"Qbe6c1fd78f40b86a24dc2d7d633e2912d71e5d166f8be2c850d5727f0adcc170c7741b784295eae0c4f28291d0928dc7a94f5374fce5edbc8e2a8697c1533167\", to: \"Q6295ee1b4f6dd65047762f924ecd367c17eabf8f6295ee1b4f6dd65047762f924ecd367c17eabf8f11223344556677886295ee1b4f6dd65047762f924ecd367c\", data :\"0x12a7b914\"}){data status}}}"}`,
 			want: `{"data":{"block":{"number":"0xa","call":{"data":"0x","status":"0x1"}}}}`,
 			code: 200,
+		},
+		{
+			body: `{"query": "{blocks {number}}"}`,
+			want: `{"errors":[{"message":"from block number must be specified","path":["blocks"]}],"data":null}`,
+			code: 400,
 		},
 	} {
 		resp, err := http.Post(fmt.Sprintf("%s/graphql", stack.HTTPEndpoint()), "application/json", strings.NewReader(tt.body))
@@ -162,6 +168,38 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 		if tt.code != resp.StatusCode {
 			t.Errorf("testcase %d %s,\nwrong statuscode, have: %v, want: %v", i, tt.body, resp.StatusCode, tt.code)
 		}
+		if ctype := resp.Header.Get("Content-Type"); ctype != "application/json" {
+			t.Errorf("testcase %d \nwrong Content-Type, have: %v, want: %v", i, ctype, "application/json")
+		}
+	}
+}
+
+func TestGraphQLHTTPBodyLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "should reject oversized request body if query field exceeds limit",
+			body: `{"query":"` + strings.Repeat("a", maxRequestBodySize) + `"}`,
+		},
+		{
+			name: "should reject oversized request body if trailing data exceeds limit",
+			body: `{"query":"{block{number}}"}` + strings.Repeat(" ", maxRequestBodySize),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(test.body))
+			w := httptest.NewRecorder()
+
+			handler{}.ServeHTTP(w, req)
+
+			if w.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("got status %d, want %d", w.Code, http.StatusRequestEntityTooLarge)
+			}
+		})
 	}
 }
 
@@ -191,8 +229,8 @@ func TestGraphQLBlockSerializationEIP2718(t *testing.T) {
 		},
 		BaseFee: big.NewInt(params.InitialBaseFee),
 	}
-	signer := types.LatestSigner(genesis.Config)
-	var txHashes []common.Hash
+	signer := types.NewZondSigner(genesis.Config.ChainID)
+	var txHashes []common.Hash512
 	newGQLService(t, stack, genesis, 1, func(i int, gen *core.BlockGen) {
 		gen.SetCoinbase(common.Address{1})
 		tx, _ := types.SignNewTx(wallet, signer, &types.DynamicFeeTx{
@@ -213,7 +251,7 @@ func TestGraphQLBlockSerializationEIP2718(t *testing.T) {
 			Value:     big.NewInt(50),
 			AccessList: types.AccessList{{
 				Address:     dad,
-				StorageKeys: []common.Hash{{0}},
+				StorageKeys: []common.StorageKey{{0}},
 			}},
 		})
 		gen.AddTx(tx)
@@ -233,7 +271,7 @@ func TestGraphQLBlockSerializationEIP2718(t *testing.T) {
 			body: `{"query": "{block {number transactions { from { address } to { address } value hash type accessList { address storageKeys } index}}}"}`,
 			// Addresses widen to 128 hex chars and tx hashes change because
 			// the from/to/accessList fields now carry 64-byte values.
-			want: fmt.Sprintf(`{"data":{"block":{"number":"0x1","transactions":[{"from":{"address":"%s"},"to":{"address":"%s"},"value":"0x64","hash":"%s","type":"0x2","accessList":[],"index":"0x0"},{"from":{"address":"%s"},"to":{"address":"%s"},"value":"0x32","hash":"%s","type":"0x2","accessList":[{"address":"%s","storageKeys":["0x0000000000000000000000000000000000000000000000000000000000000000"]}],"index":"0x1"}]}}}`,
+			want: fmt.Sprintf(`{"data":{"block":{"number":"0x1","transactions":[{"from":{"address":"%s"},"to":{"address":"%s"},"value":"0x64","hash":"%s","type":"0x2","accessList":[],"index":"0x0"},{"from":{"address":"%s"},"to":{"address":"%s"},"value":"0x32","hash":"%s","type":"0x2","accessList":[{"address":"%s","storageKeys":["0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]}],"index":"0x1"}]}}}`,
 				common.Address(address).Hex(), dad.Hex(), txHashes[0].Hex(),
 				common.Address(address).Hex(), dad.Hex(), txHashes[1].Hex(), dad.Hex()),
 			code: 200,
@@ -295,7 +333,7 @@ func TestGraphQLConcurrentResolvers(t *testing.T) {
 				},
 			},
 		}
-		signer = types.LatestSigner(genesis.Config)
+		signer = types.NewZondSigner(genesis.Config.ChainID)
 		stack  = createNode(t)
 	)
 	defer stack.Close()
@@ -380,7 +418,7 @@ func TestWithdrawals(t *testing.T) {
 				wallet.GetAddress(): {Balance: big.NewInt(params.Quanta)},
 			},
 		}
-		signer = types.LatestSigner(genesis.Config)
+		signer = types.NewZondSigner(genesis.Config.ChainID)
 		stack  = createNode(t)
 	)
 	defer stack.Close()
@@ -405,11 +443,11 @@ func TestWithdrawals(t *testing.T) {
 	}{
 		{
 			body: "{block(number: 0) { withdrawalsRoot withdrawals { index } } }",
-			want: `{"block":{"withdrawalsRoot":"0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421","withdrawals":[]}}`,
+			want: `{"block":{"withdrawalsRoot":"0xa088c353acbb4ba1d73c451acd04ce0c09dc20b5991305555c66d143aa763dc629084179101f69d2fef68731dd99c81a8357595303d53eace341a141df4cb52e","withdrawals":[]}}`,
 		},
 		{
 			body: "{block(number: 1) { withdrawalsRoot withdrawals { validator amount } } }",
-			want: `{"block":{"withdrawalsRoot":"0xaa813d09af1a68c5a1504f6b586e5803e976b3270992d4c4efa074289841228b","withdrawals":[{"validator":"0x5","amount":"0xa"}]}}`,
+			want: `{"block":{"withdrawalsRoot":"0xeb08f4709f41f667172cf188b814779939cf7a3549a56ef569c2a474e48cbedfb8a5999af4014d751a15be5a8b25c7c4891b4965dcb488b5a0f35f61e4176411","withdrawals":[{"validator":"0x5","amount":"0xa"}]}}`,
 		},
 	} {
 		res := handler.Schema.Exec(t.Context(), tt.body, "", map[string]any{})
@@ -423,6 +461,40 @@ func TestWithdrawals(t *testing.T) {
 		if string(have) != tt.want {
 			t.Errorf("response unmatch for testcase #%d.\nhave:\n%s\nwant:\n%s", i, have, tt.want)
 		}
+	}
+}
+
+// TestGraphQLMaxDepth ensures that queries exceeding the configured maximum depth
+// are rejected to prevent resource exhaustion from deeply nested operations.
+func TestGraphQLMaxDepth(t *testing.T) {
+	stack := createNode(t)
+	defer stack.Close()
+
+	h, err := newHandler(stack, nil, nil, []string{}, []string{})
+	if err != nil {
+		t.Fatalf("could not create graphql service: %v", err)
+	}
+
+	var b strings.Builder
+	for i := 0; i < maxQueryDepth+1; i++ {
+		b.WriteString("parent{")
+	}
+	b.WriteString("number")
+	for i := 0; i < maxQueryDepth+1; i++ {
+		b.WriteString("}")
+	}
+	query := fmt.Sprintf("{block{%s}}", b.String())
+
+	res := h.Schema.Exec(t.Context(), query, "", nil)
+	var found bool
+	for _, err := range res.Errors {
+		if err.Rule == "MaxDepthExceeded" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected max depth exceeded error, got %v", res.Errors)
 	}
 }
 

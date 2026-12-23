@@ -42,11 +42,25 @@ services:
     volumes:
       - ${QRL_TLS_HOST_DIR:-./tls}:/opt/qrl/tls:ro
     environment:
+      # PQ-TLS is the ONLY listener. The plain-HTTP side-channel is
+      # suppressed inside status-server.js when a cert is present
+      # (opt-back-in via QRL_HTTP_ENABLE=1). This removes the stray
+      # cleartext port a MitM could target + removes the HSTS/HTTPS
+      # mismatch that broke Firefox on 8080.
       QRL_TLS_CERT: /opt/qrl/tls/cert.pem
       QRL_TLS_KEY:  /opt/qrl/tls/key.pem
-      QRL_TLS_PORT: "8443"
-    ports:
-      - "127.0.0.1:${QRL_DASHBOARD_TLS_PORT:-8443}:8443"
+      QRL_TLS_PORT: "8080"
+    ports: !override
+      - "127.0.0.1:${QRL_DASHBOARD_TLS_PORT:-8080}:8080"
+    healthcheck:
+      # Probe the TLS listener with wget -k (busybox-wget on alpine
+      # 3.24 links against OpenSSL 3.5 and accepts --no-check-certificate
+      # against the self-signed cert). HEAD via --spider on HTTPS.
+      test: ["CMD-SHELL", "wget -q --no-check-certificate --spider https://localhost:8080/api/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
 
   # --- beacon-pqtls: nginx sidecar terminating PQ TLS in front of --------
   # --- beacon-node1's REST gateway (which speaks plain HTTP on 3600) -----

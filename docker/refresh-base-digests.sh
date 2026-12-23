@@ -11,7 +11,7 @@
 # convergence proof.
 #
 # Tags refreshed:
-#   golang:1.25-alpine    → used as BUILDER_IMAGE in gqrl/beacon/validator
+#   golang:1.26.5-alpine    → used as BUILDER_IMAGE in gqrl/beacon/validator
 #   alpine:3.24           → used as RUNTIME_IMAGE in gqrl/beacon/validator
 #                            (bumped from 3.20 to unlock OpenSSL 3.5+ ML-KEM)
 #   node:22-alpine        → used as RUNTIME_IMAGE in status-server
@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 POPUP_DIR="$SCRIPT_DIR/popup-node"
 
 declare -A TAGS=(
-    ["golang:1.25-alpine"]="Dockerfile.gqrl Dockerfile.beacon Dockerfile.validator"
+    ["golang:1.26.5-alpine"]="Dockerfile.gqrl Dockerfile.beacon Dockerfile.validator"
     ["alpine:3.24"]="Dockerfile.gqrl Dockerfile.beacon Dockerfile.validator"
     ["node:22-alpine"]="Dockerfile.status-server"
 )

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install ./cmd/gqrl
       - name: Prepare and upload artifacts
         env:
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install ./cmd/gqrl ./cmd/abidump ./cmd/abigen ./cmd/clef ./cmd/devp2p ./cmd/qrlkey ./cmd/qrvm ./cmd/rlpdump
       - name: Prepare and upload artifacts
         env:
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - name: Install cross-compiler
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - run: go run build/ci.go install -arch arm64 -cc aarch64-linux-gnu-gcc ./cmd/gqrl
@@ -107,7 +107,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - name: Install cross-compiler
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - run: go run build/ci.go install -arch arm64 -cc aarch64-linux-gnu-gcc ./cmd/gqrl ./cmd/abidump ./cmd/abigen ./cmd/clef ./cmd/devp2p ./cmd/qrlkey ./cmd/qrvm ./cmd/rlpdump
@@ -133,12 +133,12 @@ jobs:
 
   publish-darwin-amd64:
     needs: create-release
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install -arch amd64 ./cmd/gqrl
       - name: Prepare and upload artifacts
         env:
@@ -158,12 +158,12 @@ jobs:
 
   publish-alltools-darwin-amd64:
     needs: create-release
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install -arch amd64 ./cmd/gqrl ./cmd/abidump ./cmd/abigen ./cmd/clef ./cmd/devp2p ./cmd/qrlkey ./cmd/qrvm ./cmd/rlpdump
       - name: Prepare and upload artifacts
         env:
@@ -187,12 +187,12 @@ jobs:
 
   publish-darwin-arm64:
     needs: create-release
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install -arch arm64 ./cmd/gqrl
       - name: Prepare and upload artifacts
         env:
@@ -212,12 +212,12 @@ jobs:
 
   publish-alltools-darwin-arm64:
     needs: create-release
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - run: go run build/ci.go install -arch arm64 ./cmd/gqrl ./cmd/abidump ./cmd/abigen ./cmd/clef ./cmd/devp2p ./cmd/qrlkey ./cmd/qrvm ./cmd/rlpdump
       - name: Prepare and upload artifacts
         env:
@@ -248,7 +248,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version-file: 'go.mod'
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
       - name: Set up Docker Buildx

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"slices"
 	"time"
 
 	qrl "github.com/theQRL/go-qrl"
@@ -43,9 +44,8 @@ import (
 
 // QRLAPIBackend implements qrlapi.Backend for full nodes
 type QRLAPIBackend struct {
-	extRPCEnabled bool
-	qrl           *QRL
-	gpo           *gasprice.Oracle
+	qrl *QRL
+	gpo *gasprice.Oracle
 }
 
 // ChainConfig returns the active chain configuration.
@@ -57,9 +57,9 @@ func (b *QRLAPIBackend) CurrentBlock() *types.Header {
 	return b.qrl.blockchain.CurrentBlock()
 }
 
-func (b *QRLAPIBackend) SetHead(number uint64) {
+func (b *QRLAPIBackend) SetHead(number uint64) error {
 	b.qrl.handler.downloader.Cancel()
-	b.qrl.blockchain.SetHead(number)
+	return b.qrl.blockchain.SetHead(number)
 }
 
 func (b *QRLAPIBackend) HeaderByNumber(ctx context.Context, number rpc.BlockNumber) (*types.Header, error) {
@@ -109,7 +109,7 @@ func (b *QRLAPIBackend) HeaderByNumberOrHash(ctx context.Context, blockNrOrHash 
 	return nil, errors.New("invalid arguments; neither block nor hash specified")
 }
 
-func (b *QRLAPIBackend) HeaderByHash(ctx context.Context, hash common.Hash) (*types.Header, error) {
+func (b *QRLAPIBackend) HeaderByHash(ctx context.Context, hash common.Hash512) (*types.Header, error) {
 	return b.qrl.blockchain.GetHeaderByHash(hash), nil
 }
 
@@ -144,13 +144,13 @@ func (b *QRLAPIBackend) BlockByNumber(ctx context.Context, number rpc.BlockNumbe
 	return b.qrl.blockchain.GetBlockByNumber(uint64(number)), nil
 }
 
-func (b *QRLAPIBackend) BlockByHash(ctx context.Context, hash common.Hash) (*types.Block, error) {
+func (b *QRLAPIBackend) BlockByHash(ctx context.Context, hash common.Hash512) (*types.Block, error) {
 	return b.qrl.blockchain.GetBlockByHash(hash), nil
 }
 
 // GetBody returns body of a block. It does not resolve special block numbers.
-func (b *QRLAPIBackend) GetBody(ctx context.Context, hash common.Hash, number rpc.BlockNumber) (*types.Body, error) {
-	if number < 0 || hash == (common.Hash{}) {
+func (b *QRLAPIBackend) GetBody(ctx context.Context, hash common.Hash512, number rpc.BlockNumber) (*types.Body, error) {
+	if number < 0 || hash == (common.Hash512{}) {
 		return nil, errors.New("invalid arguments; expect hash and no special block numbers")
 	}
 	if body := b.qrl.blockchain.GetBody(hash); body != nil {
@@ -232,11 +232,11 @@ func (b *QRLAPIBackend) StateAndHeaderByNumberOrHash(ctx context.Context, blockN
 	return nil, nil, errors.New("invalid arguments; neither block nor hash specified")
 }
 
-func (b *QRLAPIBackend) GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error) {
+func (b *QRLAPIBackend) GetReceipts(ctx context.Context, hash common.Hash512) (types.Receipts, error) {
 	return b.qrl.blockchain.GetReceiptsByHash(hash), nil
 }
 
-func (b *QRLAPIBackend) GetLogs(ctx context.Context, hash common.Hash, number uint64) ([][]*types.Log, error) {
+func (b *QRLAPIBackend) GetLogs(ctx context.Context, hash common.Hash512, number uint64) ([][]*types.Log, error) {
 	return rawdb.ReadLogs(b.qrl.chainDb, hash, number), nil
 }
 
@@ -266,16 +266,23 @@ func (b *QRLAPIBackend) SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) e
 	return b.qrl.BlockChain().SubscribeChainHeadEvent(ch)
 }
 
-func (b *QRLAPIBackend) SubscribeChainSideEvent(ch chan<- core.ChainSideEvent) event.Subscription {
-	return b.qrl.BlockChain().SubscribeChainSideEvent(ch)
-}
-
 func (b *QRLAPIBackend) SubscribeLogsEvent(ch chan<- []*types.Log) event.Subscription {
 	return b.qrl.BlockChain().SubscribeLogsEvent(ch)
 }
 
 func (b *QRLAPIBackend) SendTx(ctx context.Context, signedTx *types.Transaction) error {
-	return b.qrl.txPool.Add([]*types.Transaction{signedTx}, true, false)[0]
+	// Submit RPC transactions as remote so arbitrary callers cannot bypass
+	// txpool slot/queue/eviction limits or bloat the local journal; operators
+	// can still grant local privileges explicitly via --txpool.locals.
+	//
+	// The pool checks the minimum tip against the flag passed here before it
+	// looks at its own set of local accounts, so a sender that is already
+	// local has to be submitted as such to keep its fee exemption.
+	local := false
+	if from, err := types.Sender(types.NewZondSigner(b.ChainConfig().ChainID), signedTx); err == nil {
+		local = slices.Contains(b.qrl.txPool.Locals(), from)
+	}
+	return b.qrl.txPool.Add([]*types.Transaction{signedTx}, local, false)[0]
 }
 
 func (b *QRLAPIBackend) GetPoolTransactions() (types.Transactions, error) {
@@ -291,11 +298,11 @@ func (b *QRLAPIBackend) GetPoolTransactions() (types.Transactions, error) {
 	return txs, nil
 }
 
-func (b *QRLAPIBackend) GetPoolTransaction(hash common.Hash) *types.Transaction {
+func (b *QRLAPIBackend) GetPoolTransaction(hash common.Hash512) *types.Transaction {
 	return b.qrl.txPool.Get(hash)
 }
 
-func (b *QRLAPIBackend) GetTransaction(ctx context.Context, txHash common.Hash) (*types.Transaction, common.Hash, uint64, uint64, error) {
+func (b *QRLAPIBackend) GetTransaction(ctx context.Context, txHash common.Hash512) (*types.Transaction, common.Hash512, uint64, uint64, error) {
 	tx, blockHash, blockNumber, index := rawdb.ReadTransaction(b.qrl.ChainDb(), txHash)
 	return tx, blockHash, blockNumber, index, nil
 }
@@ -346,10 +353,6 @@ func (b *QRLAPIBackend) EventMux() *event.TypeMux {
 
 func (b *QRLAPIBackend) AccountManager() *accounts.Manager {
 	return b.qrl.AccountManager()
-}
-
-func (b *QRLAPIBackend) ExtRPCEnabled() bool {
-	return b.extRPCEnabled
 }
 
 func (b *QRLAPIBackend) RPCGasCap() uint64 {

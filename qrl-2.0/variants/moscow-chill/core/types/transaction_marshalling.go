@@ -29,7 +29,7 @@ import (
 type txJSON struct {
 	Type hexutil.Uint64 `json:"type"`
 
-	ChainID              *hexutil.Big    `json:"chainId,omitempty"`
+	ChainID              *hexutil.Big    `json:"chainId"`
 	Nonce                *hexutil.Uint64 `json:"nonce"`
 	To                   *common.Address `json:"to"`
 	Gas                  *hexutil.Uint64 `json:"gas"`
@@ -37,7 +37,7 @@ type txJSON struct {
 	MaxFeePerGas         *hexutil.Big    `json:"maxFeePerGas"`
 	Value                *hexutil.Big    `json:"value"`
 	Input                *hexutil.Bytes  `json:"input"`
-	AccessList           *AccessList     `json:"accessList,omitempty"`
+	AccessList           *AccessList     `json:"accessList"`
 
 	Descriptor  *hexutil.Bytes `json:"descriptor"`
 	ExtraParams *hexutil.Bytes `json:"extraParams"`
@@ -45,7 +45,7 @@ type txJSON struct {
 	PublicKey   *hexutil.Bytes `json:"publicKey"`
 
 	// Only used for encoding:
-	Hash common.Hash `json:"hash"`
+	Hash common.Hash512 `json:"hash"`
 }
 
 // MarshalJSON marshals as JSON with a hash.
@@ -140,14 +140,6 @@ func (tx *Transaction) UnmarshalJSON(input []byte) error {
 			return errors.New("missing required field 'publicKey' in transaction")
 		}
 		itx.PublicKey = *dec.PublicKey
-
-		// TODO (cyyber): add sanity check later
-		//withSignature := itx.V.Sign() != 0 || itx.R.Sign() != 0 || itx.S.Sign() != 0
-		//if withSignature {
-		//	if err := sanityCheckSignature(itx.V, itx.R, itx.S, false); err != nil {
-		//		return err
-		//	}
-		//}
 
 	default:
 		return ErrTxTypeNotSupported

@@ -45,10 +45,13 @@ SAN="${SAN:-DNS:localhost,IP:127.0.0.1}"
 MLDSA_BIN="${MLDSA_BIN:-${REPO_ROOT}/qrl-2.0/tools/mldsa87keygen/mldsa87keygen}"
 
 WITH_MLDSA=0
+USE_MKCERT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mldsa)   WITH_MLDSA=1; shift ;;
     --hybrid-ecdsa-mldsa) WITH_MLDSA=1; shift ;;  # alias
+    --mkcert)  USE_MKCERT=1; shift ;;
+    --trusted) USE_MKCERT=1; shift ;;             # alias — produces a browser-trusted cert
     -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac
@@ -61,6 +64,95 @@ warn() { echo -e "${YELLOW}!!!${NC} $*"; }
 ok()   { echo -e "${GREEN}✓${NC} $*"; }
 
 command -v openssl >/dev/null 2>&1 || die "openssl not found — install with 'brew install openssl' (macOS) or 'apt install openssl' (Debian)"
+
+# ---- optional: browser-trusted cert via mkcert ----------------------------
+#
+# --mkcert / --trusted swaps the self-signed ECDSA-P256 path below for a
+# cert signed by the operator's local mkcert CA. Browsers (Chrome, Brave,
+# Firefox, Safari, Edge) will show a green padlock because the mkcert CA
+# is added to the OS trust store on first install.
+#
+# This auto-installs mkcert if missing:
+#   * macOS   → brew install mkcert nss     (nss for Firefox)
+#   * Debian/Ubuntu → apt-get install libnss3-tools mkcert
+#   * Fedora/RHEL  → dnf install nss-tools mkcert
+#   * Arch     → pacman -S nss mkcert
+#   * Windows  → choco install mkcert
+# If the package manager isn't available or the install needs sudo
+# interactively, the script prints the exact command and exits — the
+# operator reruns after installing.
+if [[ "${USE_MKCERT}" -eq 1 ]]; then
+    ensure_mkcert() {
+        command -v mkcert >/dev/null 2>&1 && return 0
+        info "mkcert not found — attempting install"
+        case "$(uname -s)" in
+            Darwin)
+                if command -v brew >/dev/null 2>&1; then
+                    brew install mkcert nss >/dev/null 2>&1 && return 0
+                fi
+                die "install mkcert manually: brew install mkcert nss" ;;
+            Linux)
+                if command -v apt-get >/dev/null 2>&1; then
+                    sudo apt-get install -y libnss3-tools mkcert >/dev/null 2>&1 && return 0
+                elif command -v dnf >/dev/null 2>&1; then
+                    sudo dnf install -y nss-tools mkcert >/dev/null 2>&1 && return 0
+                elif command -v pacman >/dev/null 2>&1; then
+                    sudo pacman -S --noconfirm nss mkcert >/dev/null 2>&1 && return 0
+                fi
+                die "install mkcert manually (nss-tools + mkcert via your package manager)" ;;
+            MINGW*|MSYS*|CYGWIN*)
+                if command -v choco >/dev/null 2>&1; then
+                    choco install -y mkcert >/dev/null 2>&1 && return 0
+                elif command -v scoop >/dev/null 2>&1; then
+                    scoop install mkcert >/dev/null 2>&1 && return 0
+                fi
+                die "install mkcert manually: choco install mkcert  (or scoop install mkcert)" ;;
+            *) die "unknown OS $(uname -s) — install mkcert manually" ;;
+        esac
+    }
+    ensure_mkcert
+    # Install the local CA into the system trust store. Idempotent — safe
+    # to re-run. May prompt for sudo on macOS/Linux the first time.
+    info "installing mkcert local CA into the OS + browser trust stores"
+    info "  (may prompt for sudo + browser-restart on first install)"
+    if ! mkcert -install 2>&1; then
+        die "mkcert -install failed. On macOS/Linux this needs sudo for the system keychain;
+  if you ran without a TTY, retry as:  sudo mkcert -install   then rerun this script."
+    fi
+    ok "mkcert CA installed. Root at: $(mkcert -CAROOT)"
+
+    mkdir -p "$OUT_DIR"
+    chmod 700 "$OUT_DIR"
+    info "issuing cert from mkcert CA for: localhost 127.0.0.1 ::1"
+    # mkcert writes cert+key to the provided paths; -cert-file / -key-file flags.
+    mkcert -cert-file "$OUT_DIR/cert.pem" -key-file "$OUT_DIR/key.pem" \
+        localhost 127.0.0.1 ::1 >/dev/null
+    chmod 600 "$OUT_DIR/key.pem"
+    chmod 644 "$OUT_DIR/cert.pem"
+    ok "cert written: $OUT_DIR/cert.pem"
+    ok "key written:  $OUT_DIR/key.pem"
+    FP=$(openssl x509 -in "$OUT_DIR/cert.pem" -noout -fingerprint -sha256 | sed 's/.*=//')
+    info "SHA-256 fingerprint: $FP"
+    info "issuer: $(openssl x509 -in "$OUT_DIR/cert.pem" -noout -issuer | sed 's/^issuer=//')"
+
+    # Jump past the self-signed-ECDSA path below but still honor --mldsa.
+    if [[ "${WITH_MLDSA}" -ne 1 ]]; then
+        echo
+        info "enable PQ TLS on the dashboard:"
+        info "  QRL_TLS_CERT=$OUT_DIR/cert.pem QRL_TLS_KEY=$OUT_DIR/key.pem \\"
+        info "    docker compose -f docker-compose.yaml -f docker-compose.tls.yaml up -d"
+        exit 0
+    fi
+    # For --mkcert --mldsa, fall through into the ML-DSA-87 signing block
+    # at the bottom of this script. Skip the self-signed openssl req step.
+    SKIP_SELFSIGN=1
+fi
+
+if [[ "${SKIP_SELFSIGN:-0}" -eq 1 ]]; then
+    # --mkcert --mldsa fell through here only to sign the mkcert-issued
+    # cert with ML-DSA-87. Jump past the self-signed generation.
+    :
+else
 
 info "generating self-signed ECDSA-P256 cert (for PQ MLKEM key exchange)"
 info "  CN:        $CN"
@@ -106,6 +198,8 @@ ok "key written:  $OUT_DIR/key.pem"
 # Print fingerprint so operator can pin it out-of-band.
 FP=$(openssl x509 -in "$OUT_DIR/cert.pem" -noout -fingerprint -sha256 | sed 's/.*=//')
 info "SHA-256 fingerprint: $FP"
+
+fi  # end of SKIP_SELFSIGN=0 branch
 
 # ---- optional ML-DSA-87 hybrid signature ----
 if [[ "${WITH_MLDSA}" -eq 1 ]]; then

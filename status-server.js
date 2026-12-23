@@ -8,7 +8,7 @@ const net = require('net');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const PORT = 8080;
+const PORT = parseInt(process.env.QRL_PORT || '8080', 10);
 
 // Network endpoints to check
 const networks = [
@@ -7153,15 +7153,25 @@ if (tlsCertPath && tlsKeyPath) {
     }
 }
 
-server.listen(PORT, () => {
-    console.log(`QRL Command Center running at http://localhost:${PORT}/`);
-    console.log(`Old dashboard available at http://localhost:${PORT}/old`);
-    console.log(`API endpoint: http://localhost:${PORT}/api/status`);
-    if (!pqTlsServer) {
-        console.log(`(PQ TLS disabled — set QRL_TLS_CERT + QRL_TLS_KEY to enable HTTPS on ${tlsPort})`);
-    }
+// When PQ-TLS is active, the plain-HTTP side-channel is OFF by default —
+// no stray cleartext port for a MitM to target or a browser's HSTS to
+// confuse. Operators who need the plain port for a CI probe or an
+// internal reverse-proxy can opt back in via QRL_HTTP_ENABLE=1.
+const httpAlsoWanted = !pqTlsServer || process.env.QRL_HTTP_ENABLE === '1';
+if (httpAlsoWanted) {
+    server.listen(PORT, () => {
+        console.log(`QRL Command Center running at http://localhost:${PORT}/`);
+        console.log(`Old dashboard available at http://localhost:${PORT}/old`);
+        console.log(`API endpoint: http://localhost:${PORT}/api/status`);
+        if (!pqTlsServer) {
+            console.log(`(PQ TLS disabled — set QRL_TLS_CERT + QRL_TLS_KEY to enable HTTPS on ${tlsPort})`);
+        }
+        verifyVendoredAssetIntegrity();
+    });
+} else {
+    console.log(`(plain HTTP on ${PORT} suppressed — PQ TLS is the only listener; set QRL_HTTP_ENABLE=1 to also bind)`);
     verifyVendoredAssetIntegrity();
-});
+}
 
 // ============================================================================
 // Tier 3a — Unix domain socket bind (same-uid-only API surface)

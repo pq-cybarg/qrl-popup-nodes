@@ -72,12 +72,15 @@ const (
 
 var errMLDSA87InvalidInputLen = errors.New("mldsa87: input length outside 7347..7602")
 
-// mldsa87Verify implements the PrecompiledContract interface at 0x22.
-type mldsa87Verify struct{}
+// mldsa87VerifyWithAddr implements the PrecompiledContract interface at 0x22.
+// Renamed from the pre-RC1 `mldsa87Verify` to avoid collision with upstream RC1's
+// `mldsa87Verify` (now the canonical 0x03 precompile per QIP #46).
+type mldsa87VerifyWithAddr struct{}
 
 // RequiredGas is flat 203k. See commit message for the derivation and the
-// cost comparison against composing moscow-chill 0x06 + 0x03 + memcmp.
-func (c *mldsa87Verify) RequiredGas(input []byte) uint64 {
+// cost comparison against composing 0x06 (SHAKE256) + 0x03 (detached ML-DSA-87
+// verify) + memcmp.
+func (c *mldsa87VerifyWithAddr) RequiredGas(input []byte) uint64 {
 	return params.MLDSA87VerifyWithAddrGas
 }
 
@@ -90,7 +93,7 @@ func (c *mldsa87Verify) RequiredGas(input []byte) uint64 {
 // failures return canonical-false with no error so contracts can
 // distinguish "you passed nonsense" (revert) from "the sig didn't
 // verify" (false).
-func (c *mldsa87Verify) Run(input []byte) ([]byte, error) {
+func (c *mldsa87VerifyWithAddr) Run(input []byte) ([]byte, error) {
 	if len(input) < mldsa87MinInputSize || len(input) > mldsa87MaxInputSize {
 		return nil, errMLDSA87InvalidInputLen
 	}
@@ -102,19 +105,26 @@ func (c *mldsa87Verify) Run(input []byte) ([]byte, error) {
 	var sigArr [cryptomldsa87.CRYPTO_BYTES]uint8
 	copy(sigArr[:], input[off:off+mldsa87SigSize])
 	off += mldsa87SigSize
-	var pkArr [cryptomldsa87.CRYPTO_PUBLIC_KEY_BYTES]uint8
-	copy(pkArr[:], input[off:off+mldsa87PKSize])
+	pkBytes := input[off : off+mldsa87PKSize]
 	off += mldsa87PKSize
 	ctx := input[off:] // 0..255 bytes, enforced by the length gate above
 
 	// Address bind first — cheap SHAKE, fail-fast avoids the expensive verify
 	// when the caller passed a mismatched addr.
 	desc, _ := descriptor.FromBytes(mldsa87DescriptorBytes[:])
-	derived := qrllibcommon.UnsafeGetAddress(pkArr[:], desc)
+	derived := qrllibcommon.UnsafeGetAddress(pkBytes, desc)
 	if !constEq(derived[:], addr) {
 		return mldsa87CanonicalFalse(), nil
 	}
-	if !cryptomldsa87.Verify(ctx, msgRep, sigArr, &pkArr) {
+	// go-qrllib v0.10.0: PublicKey is an opaque struct validated at parse
+	// time. We parse once per call — malformed or weak pk ⇒ canonical-false
+	// (indistinguishable from "sig didn't verify" from the caller's side,
+	// which is the right thing: no oracle for public-key validity).
+	pk, err := cryptomldsa87.ParsePublicKey(pkBytes)
+	if err != nil {
+		return mldsa87CanonicalFalse(), nil
+	}
+	if !cryptomldsa87.Verify(ctx, msgRep, sigArr, pk) {
 		return mldsa87CanonicalFalse(), nil
 	}
 	return mldsa87CanonicalTrue(), nil

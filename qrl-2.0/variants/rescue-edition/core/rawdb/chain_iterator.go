@@ -42,21 +42,21 @@ func InitDatabaseFromFreezer(db qrldb.Database) {
 		batch  = db.NewBatch()
 		start  = time.Now()
 		logged = start.Add(-7 * time.Second) // Unindex during import is fast, don't double log
-		hash   common.Hash
+		hash   common.Hash512
 	)
 	for i := uint64(0); i < frozen; {
-		// We read 100K hashes at a time, for a total of 3.2M
+		// We read 100K hashes at a time, for a total of 6.4M
 		count := uint64(100_000)
 		if i+count > frozen {
 			count = frozen - i
 		}
-		data, err := db.AncientRange(ChainFreezerHashTable, i, count, 32*count)
+		data, err := db.AncientRange(ChainFreezerHashTable, i, count, common.Hash512Length*count)
 		if err != nil {
 			log.Crit("Failed to init database from freezer", "err", err)
 		}
 		for j, h := range data {
 			number := i + uint64(j)
-			hash = common.BytesToHash(h)
+			hash = common.BytesToHash512(h)
 			WriteHeaderNumber(batch, hash, number)
 			// If enough data was accumulated in memory or we're at the last block, dump to disk
 			if batch.ValueSize() > qrldb.IdealBatchSize {
@@ -85,7 +85,8 @@ func InitDatabaseFromFreezer(db qrldb.Database) {
 
 type blockTxHashes struct {
 	number uint64
-	hashes []common.Hash
+	hashes []common.Hash512
+	err    error
 }
 
 // iterateTransactions iterates over all transactions in the (canon) block
@@ -143,17 +144,22 @@ func iterateTransactions(db qrldb.Database, from uint64, to uint64, reverse bool
 		}()
 		for data := range rlpCh {
 			var body types.Body
+			var result *blockTxHashes
 			if err := rlp.DecodeBytes(data.rlp, &body); err != nil {
 				log.Warn("Failed to decode block body", "block", data.number, "error", err)
-				return
-			}
-			var hashes []common.Hash
-			for _, tx := range body.Transactions {
-				hashes = append(hashes, tx.Hash())
-			}
-			result := &blockTxHashes{
-				hashes: hashes,
-				number: data.number,
+				result = &blockTxHashes{
+					number: data.number,
+					err:    err,
+				}
+			} else {
+				var hashes []common.Hash512
+				for _, tx := range body.Transactions {
+					hashes = append(hashes, tx.Hash())
+				}
+				result = &blockTxHashes{
+					hashes: hashes,
+					number: data.number,
+				}
 			}
 			// Feed the block to the aggregator, or abort on interrupt
 			select {
@@ -213,6 +219,10 @@ func indexTransactions(db qrldb.Database, from uint64, to uint64, interrupt chan
 			// Next block available, pop it off and index it
 			delivery := queue.PopItem()
 			lastNum = delivery.number
+			if delivery.err != nil {
+				log.Warn("Skipping tx indexing for block with missing/corrupt body", "block", delivery.number, "error", delivery.err)
+				continue
+			}
 			WriteTxLookupEntries(batch, delivery.number, delivery.hashes)
 			blocks++
 			txs += len(delivery.hashes)
@@ -302,6 +312,10 @@ func unindexTransactions(db qrldb.Database, from uint64, to uint64, interrupt ch
 			}
 			delivery := queue.PopItem()
 			nextNum = delivery.number + 1
+			if delivery.err != nil {
+				log.Warn("Skipping tx unindexing for block with missing/corrupt body", "block", delivery.number, "error", delivery.err)
+				continue
+			}
 			DeleteTxLookupEntries(batch, delivery.hashes)
 			txs += len(delivery.hashes)
 			blocks++

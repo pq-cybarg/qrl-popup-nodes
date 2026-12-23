@@ -37,12 +37,12 @@ var (
 		Logs: []*Log{
 			{
 				Address: common.BytesToAddress([]byte{0x11}),
-				Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+				Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 				Data:    []byte{0x01, 0x00, 0xff},
 			},
 			{
 				Address: common.BytesToAddress([]byte{0x01, 0x11}),
-				Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+				Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 				Data:    []byte{0x01, 0x00, 0xff},
 			},
 		},
@@ -96,7 +96,7 @@ var (
 
 	blockNumber = big.NewInt(1)
 	blockTime   = uint64(2)
-	blockHash   = common.BytesToHash([]byte{0x03, 0x14})
+	blockHash   = common.BytesToHash512([]byte{0x03, 0x14})
 	// contractAddr is CreateAddress(zeroSender, nonce=1) — derived from the
 	// first (unsigned) transaction in txs. Recomputed for 64-byte QRL
 	// addresses from the full Keccak-512 output.
@@ -111,7 +111,7 @@ var (
 			Logs: []*Log{
 				{
 					Address: common.BytesToAddress([]byte{0x11}),
-					Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+					Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 					// derived fields:
 					BlockNumber: blockNumber.Uint64(),
 					TxHash:      txs[0].Hash(),
@@ -121,7 +121,7 @@ var (
 				},
 				{
 					Address: common.BytesToAddress([]byte{0x01, 0x11}),
-					Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+					Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 					// derived fields:
 					BlockNumber: blockNumber.Uint64(),
 					TxHash:      txs[0].Hash(),
@@ -141,12 +141,12 @@ var (
 		},
 		&Receipt{
 			Type:              DynamicFeeTxType,
-			PostState:         common.Hash{2}.Bytes(),
+			Status:            ReceiptStatusSuccessful,
 			CumulativeGasUsed: 3,
 			Logs: []*Log{
 				{
 					Address: common.BytesToAddress([]byte{0x22}),
-					Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+					Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 					// derived fields:
 					BlockNumber: blockNumber.Uint64(),
 					TxHash:      txs[1].Hash(),
@@ -156,7 +156,7 @@ var (
 				},
 				{
 					Address: common.BytesToAddress([]byte{0x02, 0x22}),
-					Topics:  []common.LogTopic{common.HexToLogTopic("dead"), common.HexToLogTopic("beef")},
+					Topics:  []common.LogTopic{common.BytesToRightAlignedLogTopic(common.FromHex("dead")), common.BytesToRightAlignedLogTopic(common.FromHex("beef"))},
 					// derived fields:
 					BlockNumber: blockNumber.Uint64(),
 					TxHash:      txs[1].Hash(),
@@ -175,7 +175,7 @@ var (
 		},
 		&Receipt{
 			Type:              DynamicFeeTxType,
-			PostState:         common.Hash{3}.Bytes(),
+			Status:            ReceiptStatusSuccessful,
 			CumulativeGasUsed: 6,
 			Logs:              []*Log{},
 			// derived fields:
@@ -188,7 +188,7 @@ var (
 		},
 		&Receipt{
 			Type:              DynamicFeeTxType,
-			PostState:         common.Hash{4}.Bytes(),
+			Status:            ReceiptStatusSuccessful,
 			CumulativeGasUsed: 10,
 			Logs:              []*Log{},
 			// derived fields:
@@ -201,7 +201,7 @@ var (
 		},
 		&Receipt{
 			Type:              DynamicFeeTxType,
-			PostState:         common.Hash{5}.Bytes(),
+			Status:            ReceiptStatusSuccessful,
 			CumulativeGasUsed: 15,
 			Logs:              []*Log{},
 			// derived fields:
@@ -215,12 +215,51 @@ var (
 	}
 )
 
+func TestRejectPostStateReceipt(t *testing.T) {
+	type encodedReceipt struct {
+		Status            []byte
+		CumulativeGasUsed uint64
+		Bloom             Bloom
+		Logs              []*Log
+	}
+	payload, err := rlp.EncodeToBytes(&encodedReceipt{
+		Status:            common.Hash{2}.Bytes(),
+		CumulativeGasUsed: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := append([]byte{DynamicFeeTxType}, payload...)
+	if err := new(Receipt).UnmarshalBinary(raw); err == nil {
+		t.Fatal("expected error decoding a pre-Byzantium post-state receipt")
+	}
+}
+
 func TestDecodeEmptyTypedReceipt(t *testing.T) {
 	input := []byte{0x80}
 	var r Receipt
 	err := rlp.DecodeBytes(input, &r)
 	if err != errShortTypedReceipt {
 		t.Fatal("wrong error:", err)
+	}
+}
+
+func TestReceiptSizeCountsLogTopicLength(t *testing.T) {
+	withoutTopic := (&Receipt{
+		Logs: []*Log{{
+			Data: []byte{0x01, 0x02, 0x03},
+		}},
+	}).Size()
+
+	withTopic := (&Receipt{
+		Logs: []*Log{{
+			Topics: []common.LogTopic{{}},
+			Data:   []byte{0x01, 0x02, 0x03},
+		}},
+	}).Size()
+
+	if diff := withTopic - withoutTopic; diff != common.StorageSize(common.LogTopicLength) {
+		t.Fatalf("receipt topic size mismatch: have %d, want %d", uint64(diff), common.LogTopicLength)
 	}
 }
 
@@ -263,22 +302,6 @@ func TestReceiptJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal("error unmarshaling receipt from json:", err)
 		}
-	}
-}
-
-// Test we can still parse receipt without EffectiveGasPrice for backwards compatibility, even
-// though it is required per the spec.
-func TestEffectiveGasPriceNotRequired(t *testing.T) {
-	r := *receipts[0]
-	r.EffectiveGasPrice = nil
-	b, err := r.MarshalJSON()
-	if err != nil {
-		t.Fatal("error marshaling receipt to json:", err)
-	}
-	r2 := Receipt{}
-	err = r2.UnmarshalJSON(b)
-	if err != nil {
-		t.Fatal("error unmarshaling receipt from json:", err)
 	}
 }
 
@@ -357,8 +380,8 @@ func clearComputedFieldsOnReceipts(receipts []*Receipt) []*Receipt {
 
 func clearComputedFieldsOnReceipt(receipt *Receipt) *Receipt {
 	cpy := *receipt
-	cpy.TxHash = common.Hash{0xff, 0xff, 0x11}
-	cpy.BlockHash = common.Hash{0xff, 0xff, 0x22}
+	cpy.TxHash = common.Hash512{0xff, 0xff, 0x11}
+	cpy.BlockHash = common.Hash512{0xff, 0xff, 0x22}
 	cpy.BlockNumber = big.NewInt(math.MaxUint32)
 	cpy.TransactionIndex = math.MaxUint32
 	cpy.ContractAddress = common.Address{0xff, 0xff, 0x33}
@@ -373,8 +396,8 @@ func clearComputedFieldsOnLogs(logs []*Log) []*Log {
 	for i, log := range logs {
 		cpy := *log
 		cpy.BlockNumber = math.MaxUint32
-		cpy.BlockHash = common.Hash{}
-		cpy.TxHash = common.Hash{}
+		cpy.BlockHash = common.Hash512{}
+		cpy.TxHash = common.Hash512{}
 		cpy.TxIndex = math.MaxUint32
 		cpy.Index = math.MaxUint32
 		l[i] = &cpy

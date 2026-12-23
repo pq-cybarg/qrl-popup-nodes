@@ -21,6 +21,7 @@ import (
 	"errors"
 	"math/big"
 	"slices"
+	"sort"
 
 	"github.com/theQRL/go-qrl/common"
 	"github.com/theQRL/go-qrl/core/bloombits"
@@ -33,17 +34,19 @@ type Filter struct {
 	sys *FilterSystem
 
 	addresses []common.Address
-	topics [][]common.LogTopic
+	topics    [][]common.LogTopic
 
-	block      *common.Hash // Block hash if filtering a single block
-	begin, end int64        // Range interval if filtering multiple blocks
+	block      *common.Hash512 // Block hash if filtering a single block
+	txIndex    *uint64         // Transaction index if filtering a single transaction
+	begin, end int64           // Range interval if filtering multiple blocks
+	rangeLimit uint64
 
 	matcher *bloombits.Matcher
 }
 
 // NewRangeFilter creates a new filter which uses a bloom filter on blocks to
 // figure out whether a particular block is interesting or not.
-func (sys *FilterSystem) NewRangeFilter(begin, end int64, addresses []common.Address, topics [][]common.LogTopic) *Filter {
+func (sys *FilterSystem) NewRangeFilter(begin, end int64, addresses []common.Address, topics [][]common.LogTopic, rangeLimit uint64) *Filter {
 	// Flatten the address and topic filter clauses into a single bloombits filter
 	// system. Since the bloombits are not positional, nil topics are permitted,
 	// which get flattened into a nil byte slice.
@@ -70,16 +73,25 @@ func (sys *FilterSystem) NewRangeFilter(begin, end int64, addresses []common.Add
 	filter.matcher = bloombits.NewMatcher(size, filters)
 	filter.begin = begin
 	filter.end = end
+	filter.rangeLimit = rangeLimit
 
 	return filter
 }
 
 // NewBlockFilter creates a new filter which directly inspects the contents of
 // a block to figure out whether it is interesting or not.
-func (sys *FilterSystem) NewBlockFilter(block common.Hash, addresses []common.Address, topics [][]common.LogTopic) *Filter {
+func (sys *FilterSystem) NewBlockFilter(block common.Hash512, addresses []common.Address, topics [][]common.LogTopic) *Filter {
 	// Create a generic filter and convert it into a block filter
 	filter := newFilter(sys, addresses, topics)
 	filter.block = &block
+	return filter
+}
+
+// NewTransactionFilter creates a block filter restricted to one transaction.
+// Query limits apply only to the selected transaction's logs.
+func (sys *FilterSystem) NewTransactionFilter(block common.Hash512, index uint64) *Filter {
+	filter := sys.NewBlockFilter(block, nil, nil)
+	filter.txIndex = &index
 	return filter
 }
 
@@ -93,11 +105,54 @@ func newFilter(sys *FilterSystem, addresses []common.Address, topics [][]common.
 	}
 }
 
+// EstimateLogJSONBytes returns a conservative estimate of the JSON-encoded
+// size of a single QRL log entry (64-byte address, 64-byte hashes/topics, and
+// hex-encoded data).
+func EstimateLogJSONBytes(l *types.Log) int {
+	const (
+		baseOverhead = 576
+		topicBytes   = 136
+	)
+	return baseOverhead + len(l.Topics)*topicBytes + 2*len(l.Data)
+}
+
 // Logs searches the blockchain for matching log entries, returning all from the
 // first block that contains matches, updating the start of the filter accordingly.
 func (f *Filter) Logs(ctx context.Context) ([]*types.Log, error) {
+	return f.LogsWithBudget(ctx, nil, nil)
+}
+
+// LogsWithBudget optionally reserves work for the resolved block range before
+// scanning and charges each matching log before accumulating it. reserveScan
+// includes blocks skipped by bloom filtering; singleton filters reserve one block.
+// Either callback can abort the scan without returning partial results.
+func (f *Filter) LogsWithBudget(ctx context.Context, accept func(*types.Log) error, reserveScan func(uint64) error) ([]*types.Log, error) {
+	if err := f.sys.requestLimiter.Acquire(ctx); err != nil {
+		return nil, err
+	}
+	// A request may run several GraphQL fields concurrently. Bound scans as well
+	// as requests, and keep this guard for callers without a response scope.
+	if f.sys.querySem != nil {
+		select {
+		case f.sys.querySem <- struct{}{}:
+			defer func() { <-f.sys.querySem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	var (
+		maxResults = f.sys.cfg.LogMaxResults
+		maxBytes   = f.sys.cfg.LogMaxBytes
+	)
+
 	// If we're doing singleton block filtering, execute and return
 	if f.block != nil {
+		if reserveScan != nil {
+			if err := reserveScan(1); err != nil {
+				return nil, err
+			}
+		}
 		header, err := f.sys.backend.HeaderByHash(ctx, *f.block)
 		if err != nil {
 			return nil, err
@@ -105,7 +160,30 @@ func (f *Filter) Logs(ctx context.Context) ([]*types.Log, error) {
 		if header == nil {
 			return nil, errors.New("unknown block")
 		}
-		return f.blockLogs(ctx, header)
+		logs, err := f.blockLogs(ctx, header)
+		if err != nil {
+			return nil, err
+		}
+		if maxResults > 0 && len(logs) > maxResults {
+			return nil, limitExceededErr("query returned more than %d results", maxResults)
+		}
+		if maxBytes > 0 {
+			var totalBytes int
+			for _, l := range logs {
+				totalBytes += EstimateLogJSONBytes(l)
+				if totalBytes > maxBytes {
+					return nil, limitExceededErr("query response exceeds maximum size of %d bytes", maxBytes)
+				}
+			}
+		}
+		if accept != nil {
+			for _, log := range logs {
+				if err := accept(log); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return logs, nil
 	}
 
 	// Disallow pending logs.
@@ -147,12 +225,57 @@ func (f *Filter) Logs(ctx context.Context) ([]*types.Log, error) {
 	if f.end, err = resolveSpecial(f.end); err != nil {
 		return nil, err
 	}
+	if f.rangeLimit != 0 && uint64(f.end-f.begin) > f.rangeLimit {
+		return nil, invalidParamsErr("exceed maximum block range %d", f.rangeLimit)
+	}
+	if reserveScan != nil {
+		if f.begin < 0 || f.end < f.begin {
+			return nil, invalidParamsErr("invalid block range")
+		}
+		// Convert before adding one so an inclusive range ending at MaxInt64
+		// cannot wrap around the work budget.
+		if err := reserveScan(uint64(f.end) - uint64(f.begin) + 1); err != nil {
+			return nil, err
+		}
+	}
 
-	logChan, errChan := f.rangeLogsAsync(ctx)
-	var logs []*types.Log
+	subCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	logChan, errChan := f.rangeLogsAsync(subCtx)
+	var (
+		logs       []*types.Log
+		totalBytes int
+	)
 	for {
 		select {
-		case log := <-logChan:
+		case log, ok := <-logChan:
+			if !ok {
+				return logs, nil
+			}
+			if maxResults > 0 && len(logs) >= maxResults {
+				cancel()
+				for range errChan {
+				}
+				return nil, limitExceededErr("query returned more than %d results", maxResults)
+			}
+			if maxBytes > 0 {
+				totalBytes += EstimateLogJSONBytes(log)
+				if totalBytes > maxBytes {
+					cancel()
+					for range errChan {
+					}
+					return nil, limitExceededErr("query response exceeds maximum size of %d bytes", maxBytes)
+				}
+			}
+			if accept != nil {
+				if err := accept(log); err != nil {
+					cancel()
+					for range errChan {
+					}
+					return nil, err
+				}
+			}
 			logs = append(logs, log)
 		case err := <-errChan:
 			return logs, err
@@ -238,7 +361,11 @@ func (f *Filter) indexedLogs(ctx context.Context, end uint64, logChan chan *type
 				return err
 			}
 			for _, log := range found {
-				logChan <- log
+				select {
+				case logChan <- log:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 			}
 
 		case <-ctx.Done():
@@ -251,6 +378,9 @@ func (f *Filter) indexedLogs(ctx context.Context, end uint64, logChan chan *type
 // iteration and bloom matching.
 func (f *Filter) unindexedLogs(ctx context.Context, end uint64, logChan chan *types.Log) error {
 	for ; f.begin <= int64(end); f.begin++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header, err := f.sys.backend.HeaderByNumber(ctx, rpc.BlockNumber(f.begin))
 		if header == nil || err != nil {
 			return err
@@ -291,12 +421,20 @@ func (f *Filter) checkMatches(ctx context.Context, header *types.Header) ([]*typ
 	if err != nil {
 		return nil, err
 	}
-	logs := filterLogs(cached.logs, nil, nil, f.addresses, f.topics)
+	logs := cached.logs
+	if f.txIndex != nil {
+		// Cached logs are ordered by transaction index. Select the transaction
+		// before copying logs, deriving transaction hashes or applying limits.
+		start := sort.Search(len(logs), func(i int) bool { return uint64(logs[i].TxIndex) >= *f.txIndex })
+		end := sort.Search(len(logs), func(i int) bool { return uint64(logs[i].TxIndex) > *f.txIndex })
+		logs = logs[start:end]
+	}
+	logs = filterLogs(logs, nil, nil, f.addresses, f.topics)
 	if len(logs) == 0 {
 		return nil, nil
 	}
 	// Most backends will deliver un-derived logs, but check nevertheless.
-	if len(logs) > 0 && logs[0].TxHash != (common.Hash{}) {
+	if len(logs) > 0 && logs[0].TxHash != (common.Hash512{}) {
 		return logs, nil
 	}
 
@@ -315,7 +453,7 @@ func (f *Filter) checkMatches(ctx context.Context, header *types.Header) ([]*typ
 
 // filterLogs creates a slice of logs matching the given criteria.
 func filterLogs(logs []*types.Log, fromBlock, toBlock *big.Int, addresses []common.Address, topics [][]common.LogTopic) []*types.Log {
-	var check = func(log *types.Log) bool {
+	check := func(log *types.Log) bool {
 		if fromBlock != nil && fromBlock.Int64() >= 0 && fromBlock.Uint64() > log.BlockNumber {
 			return false
 		}

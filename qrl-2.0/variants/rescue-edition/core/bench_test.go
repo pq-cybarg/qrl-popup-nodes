@@ -78,7 +78,7 @@ func genValueTx(nbytes int) func(int, *BlockGen) {
 		toaddr := common.Address{}
 		data := make([]byte, nbytes)
 		gas, _ := IntrinsicGas(data, nil, false)
-		signer := types.MakeSigner(gen.config)
+		signer := types.NewZondSigner(gen.config.ChainID)
 		baseFee := big.NewInt(0)
 		if gen.header.BaseFee != nil {
 			baseFee = gen.header.BaseFee
@@ -122,7 +122,7 @@ func genTxRing(naccounts int) func(int, *BlockGen) {
 		if gen.header.BaseFee != nil {
 			baseFee = gen.header.BaseFee
 		}
-		signer := types.MakeSigner(gen.config)
+		signer := types.NewZondSigner(gen.config.ChainID)
 		for {
 			gas -= params.TxGas
 			if gas < params.TxGas {
@@ -226,7 +226,7 @@ func BenchmarkChainWrite_full_500k(b *testing.B) {
 // makeChainForBench writes a given number of headers or empty blocks/receipts
 // into a database.
 func makeChainForBench(db qrldb.Database, full bool, count uint64) {
-	var hash common.Hash
+	var hash common.Hash512
 	for n := range count {
 		header := &types.Header{
 			Coinbase:    common.Address{},

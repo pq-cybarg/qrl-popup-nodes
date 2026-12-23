@@ -27,6 +27,7 @@ import (
 
 	"github.com/theQRL/go-qrl/common"
 	"github.com/theQRL/go-qrl/common/hexutil"
+	"github.com/theQRL/go-qrl/common/uint512"
 	"github.com/theQRL/go-qrl/core/vm"
 	"github.com/theQRL/go-qrl/crypto"
 	"github.com/theQRL/go-qrl/qrl/tracers"
@@ -151,9 +152,9 @@ func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (tracer
 	if ctx == nil {
 		ctx = new(tracers.Context)
 	}
-	if ctx.BlockHash != (common.Hash{}) {
+	if ctx.BlockHash != (common.Hash512{}) {
 		t.ctx["blockHash"] = vm.ToValue(ctx.BlockHash.Bytes())
-		if ctx.TxHash != (common.Hash{}) {
+		if ctx.TxHash != (common.Hash512{}) {
 			t.ctx["txIndex"] = vm.ToValue(ctx.TxIndex)
 			t.ctx["txHash"] = vm.ToValue(ctx.TxHash.Bytes())
 		}
@@ -255,9 +256,8 @@ func (t *jsTracer) CaptureStart(env *vm.QRVM, from common.Address, to common.Add
 	}
 	t.ctx["value"] = valueBig
 	t.ctx["block"] = t.vm.ToValue(env.Context.BlockNumber.Uint64())
-	// Update list of precompiles based on current block
-	rules := env.ChainConfig().Rules(env.Context.BlockNumber, env.Context.Time)
-	t.activePrecompiles = vm.ActivePrecompiles(rules)
+	// Update list of precompiles
+	t.activePrecompiles = vm.ActivePrecompiles()
 }
 
 // CaptureState implements the Tracer interface to trace a single step of VM execution.
@@ -299,7 +299,7 @@ func (t *jsTracer) CaptureFault(pc uint64, op vm.OpCode, gas, cost uint64, scope
 
 // CaptureEnd is called after the call finishes to finalize the tracing.
 func (t *jsTracer) CaptureEnd(output []byte, gasUsed uint64, err error) {
-	t.ctx["output"] = t.vm.ToValue(output)
+	t.ctx["output"] = t.vm.ToValue(common.CopyBytes(output))
 	if err != nil {
 		t.ctx["error"] = t.vm.ToValue(err.Error())
 	}
@@ -392,14 +392,13 @@ func (t *jsTracer) setBuiltinFunctions() {
 		return hexutil.Encode(b)
 	})
 	vm.Set("toWord", func(v goja.Value) goja.Value {
-		// TODO: add test with []byte len < 32 or > 32
 		b, err := t.fromBuf(vm, v, true)
 		if err != nil {
 			vm.Interrupt(err)
 			return nil
 		}
-		b = common.BytesToHash(b).Bytes()
-		res, err := t.toBuf(vm, b)
+		word := new(uint512.Int).SetBytes(b).Bytes64()
+		res, err := t.toBuf(vm, word[:])
 		if err != nil {
 			vm.Interrupt(err)
 			return nil
@@ -448,7 +447,7 @@ func (t *jsTracer) setBuiltinFunctions() {
 			return nil
 		}
 		code = common.CopyBytes(code)
-		codeHash := crypto.Keccak256(code)
+		codeHash := crypto.Keccak512Hash(code)
 		// Parse the salt as up to 64 raw bytes, right-aligned into the 64-byte
 		// CREATE2 salt word.
 		var saltBytes [64]byte
@@ -727,7 +726,7 @@ func (do *dbObj) GetState(addrSlice goja.Value, hashSlice goja.Value) goja.Value
 		do.vm.Interrupt(err)
 		return nil
 	}
-	hash := common.BytesToHash(h)
+	hash := common.BytesToHash512(h)
 	state := do.db.GetState(addr, hash).Bytes()
 	res, err := do.toBuf(do.vm, state)
 	if err != nil {

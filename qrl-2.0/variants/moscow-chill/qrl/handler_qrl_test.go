@@ -142,13 +142,13 @@ func testForkIDSplit(t *testing.T, protocol uint) {
 		select {
 		case err := <-errc:
 			if err != nil {
-				t.Fatalf("frontier nofork <-> profork failed: %v", err)
+				t.Fatalf("genesis nofork <-> profork failed: %v", err)
 			}
 		case <-time.After(250 * time.Millisecond):
-			t.Fatalf("frontier nofork <-> profork handler timeout")
+			t.Fatalf("genesis nofork <-> profork handler timeout")
 		}
 	}
-	// Progress into Homestead. Fork's match, so we don't care what the future holds
+	// Progress to block #1. Forks match, so we don't care what the future holds
 	chainNoFork.InsertChain(blocksNoFork[:1])
 	chainProFork.InsertChain(blocksProFork[:1])
 
@@ -173,50 +173,12 @@ func testForkIDSplit(t *testing.T, protocol uint) {
 		select {
 		case err := <-errc:
 			if err != nil {
-				t.Fatalf("homestead nofork <-> profork failed: %v", err)
+				t.Fatalf("block #1 nofork <-> profork failed: %v", err)
 			}
 		case <-time.After(250 * time.Millisecond):
-			t.Fatalf("homestead nofork <-> profork handler timeout")
+			t.Fatalf("block #1 nofork <-> profork handler timeout")
 		}
 	}
-	// NOTE(rgeraldes24): revisit upon new fork
-	/*
-		// Progress into Spurious. Forks mismatch, signalling differing chains, reject
-		chainNoFork.InsertChain(blocksNoFork[1:2])
-		chainProFork.InsertChain(blocksProFork[1:2])
-
-		p2pNoFork, p2pProFork = p2p.MsgPipe()
-		defer p2pNoFork.Close()
-		defer p2pProFork.Close()
-
-		peerNoFork = qrl.NewPeer(protocol, p2p.NewPeerPipe(qnode.ID{1}, "", nil, p2pNoFork), p2pNoFork, nil)
-		peerProFork = qrl.NewPeer(protocol, p2p.NewPeerPipe(qnode.ID{2}, "", nil, p2pProFork), p2pProFork, nil)
-		defer peerNoFork.Close()
-		defer peerProFork.Close()
-
-		errc = make(chan error, 2)
-		go func(errc chan error) {
-			errc <- qrlNoFork.runQRLPeer(peerProFork, func(peer *qrl.Peer) error { return nil })
-		}(errc)
-		go func(errc chan error) {
-			errc <- qrlProFork.runQRLPeer(peerNoFork, func(peer *qrl.Peer) error { return nil })
-		}(errc)
-
-		var successes int
-		for i := range 2 {
-			select {
-			case err := <-errc:
-				if err == nil {
-					successes++
-					if successes == 2 { // Only one side disconnects
-						t.Fatalf("fork ID rejection didn't happen")
-					}
-				}
-			case <-time.After(250 * time.Millisecond):
-				t.Fatalf("split peers not rejected")
-			}
-		}
-	*/
 }
 
 // Tests that received transactions are added to the local pool.
@@ -282,6 +244,115 @@ func testRecvTransactions(t *testing.T, protocol uint) {
 	}
 }
 
+// This test checks that a peer is disconnected if it sends a message which
+// contains the same transaction more than once.
+func TestRecvDuplicateTransactions1(t *testing.T) { testRecvDuplicateTransactions(t, qrl.QRL1) }
+
+func testRecvDuplicateTransactions(t *testing.T, protocol uint) {
+	t.Parallel()
+
+	makeTx := func(nonce uint64) *types.Transaction {
+		tx := types.NewTx(&types.DynamicFeeTx{
+			Nonce:     nonce,
+			To:        &common.Address{},
+			Value:     big.NewInt(0),
+			Gas:       100000,
+			GasFeeCap: big.NewInt(0),
+			Data:      nil,
+		})
+		tx, _ = types.SignTx(tx, types.ZondSigner{ChainId: big.NewInt(0)}, testWallet)
+		return tx
+	}
+	txA, txB := makeTx(0), makeTx(1)
+
+	tests := []struct {
+		name string
+		code uint64
+		data any
+		drop bool
+	}{
+		{
+			name: "Transactions",
+			code: qrl.TransactionsMsg,
+			data: []*types.Transaction{txA, txB},
+		},
+		{
+			name: "TransactionsDuplicate",
+			code: qrl.TransactionsMsg,
+			data: []*types.Transaction{txA, txA},
+			drop: true,
+		},
+		{
+			name: "PooledTransactions",
+			code: qrl.PooledTransactionsMsg,
+			data: &qrl.PooledTransactionsPacket{RequestId: 1, PooledTransactionsResponse: []*types.Transaction{txA, txB}},
+		},
+		{
+			name: "PooledTransactionsDuplicate",
+			code: qrl.PooledTransactionsMsg,
+			data: &qrl.PooledTransactionsPacket{RequestId: 1, PooledTransactionsResponse: []*types.Transaction{txA, txB, txA}},
+			drop: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create a message handler, configure it to accept transactions and watch them
+			handler := newTestHandler()
+			defer handler.close()
+
+			handler.handler.synced.Store(true) // mark synced to accept transactions
+
+			txs := make(chan core.NewTxsEvent, 1)
+			sub := handler.txpool.SubscribeTransactions(txs)
+			defer sub.Unsubscribe()
+
+			// Create a source peer to send messages through and a sink handler to receive them
+			p2pSrc, p2pSink := p2p.MsgPipe()
+			defer p2pSrc.Close()
+			defer p2pSink.Close()
+
+			src := qrl.NewPeer(protocol, p2p.NewPeerPipe(qnode.ID{1}, "", nil, p2pSrc), p2pSrc, handler.txpool)
+			sink := qrl.NewPeer(protocol, p2p.NewPeerPipe(qnode.ID{2}, "", nil, p2pSink), p2pSink, handler.txpool)
+			defer src.Close()
+			defer sink.Close()
+
+			dropped := make(chan error, 1)
+			go func() {
+				dropped <- handler.handler.runQRLPeer(sink, func(peer *qrl.Peer) error {
+					return qrl.Handle((*qrlHandler)(handler.handler), peer)
+				})
+			}()
+			// Run the handshake locally to avoid spinning up a source handler
+			var (
+				genesis = handler.chain.Genesis()
+				head    = handler.chain.CurrentBlock()
+			)
+			if err := src.Handshake(1, head.Hash(), genesis.Hash(), forkid.NewIDWithChain(handler.chain), forkid.NewFilter(handler.chain)); err != nil {
+				t.Fatalf("failed to run protocol handshake")
+			}
+			// Send the message to the sink, and check whether the transactions
+			// are added to the tx pool or the peer is dropped
+			if err := p2p.Send(p2pSrc, tt.code, tt.data); err != nil {
+				t.Fatalf("failed to send message: %v", err)
+			}
+			select {
+			case event := <-txs:
+				if tt.drop {
+					t.Errorf("peer not dropped, %d transactions added", len(event.Txs))
+				} else if len(event.Txs) != 2 {
+					t.Errorf("wrong number of added transactions: got %d, want 2", len(event.Txs))
+				}
+			case err := <-dropped:
+				if !tt.drop {
+					t.Errorf("peer dropped: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Errorf("message not handled within 2 seconds")
+			}
+		})
+	}
+}
+
 // This test checks that pending transactions are sent.
 func TestSendTransactions1(t *testing.T) { testSendTransactions(t, qrl.QRL1) }
 
@@ -333,7 +404,7 @@ func testSendTransactions(t *testing.T, protocol uint) {
 	// the transactions, subscribe to all inbound network events
 	backend := new(testQRLHandler)
 
-	anns := make(chan []common.Hash)
+	anns := make(chan []common.Hash512)
 	annSub := backend.txAnnounces.Subscribe(anns)
 	defer annSub.Unsubscribe()
 
@@ -344,10 +415,10 @@ func testSendTransactions(t *testing.T, protocol uint) {
 	go qrl.Handle(backend, sink)
 
 	// Make sure we get all the transactions on the correct channels
-	seen := make(map[common.Hash]struct{})
+	seen := make(map[common.Hash512]struct{})
 	for len(seen) < len(insert) {
 		switch protocol {
-		case 1:
+		case qrl.QRL1:
 			select {
 			case hashes := <-anns:
 				for _, hash := range hashes {
@@ -357,7 +428,7 @@ func testSendTransactions(t *testing.T, protocol uint) {
 					seen[hash] = struct{}{}
 				}
 			case <-bcasts:
-				t.Errorf("initial tx broadcast received on post qrl/1")
+				t.Errorf("initial tx broadcast received on qrl/1")
 			}
 
 		default:

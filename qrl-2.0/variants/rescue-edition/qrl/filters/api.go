@@ -39,20 +39,44 @@ var (
 	errInvalidBlockRange      = errors.New("invalid block range params")
 	errPendingLogsUnsupported = errors.New("pending logs are not supported")
 	errExceedMaxTopics        = errors.New("exceed max topics")
+	errExceedLogQueryLimit    = errors.New("exceed max addresses or topics per search position")
 )
 
-// The maximum number of topic criteria allowed, vm.LOG4 - vm.LOG0
-const maxTopics = 4
+type invalidParamsError struct {
+	err error
+}
 
-// The maximum number of allowed topics within a topic criteria
-const maxSubTopics = 1000
+func (e invalidParamsError) Error() string  { return e.err.Error() }
+func (e invalidParamsError) ErrorCode() int { return -32602 }
+
+func invalidParamsErr(format string, args ...any) error {
+	return invalidParamsError{fmt.Errorf(format, args...)}
+}
+
+type limitExceededError struct {
+	err error
+}
+
+func (e limitExceededError) Error() string  { return e.err.Error() }
+func (e limitExceededError) ErrorCode() int { return -32005 }
+
+func limitExceededErr(format string, args ...any) error {
+	return limitExceededError{fmt.Errorf(format, args...)}
+}
+
+const (
+	// The maximum number of topic criteria allowed, vm.LOG4 - vm.LOG0
+	maxTopics = 4
+	// The maximum number of allowed topics within a topic criteria
+	maxSubTopics = 1000
+)
 
 // filter is a helper struct that holds meta information over the filter type
 // and associated subscription in the event system.
 type filter struct {
 	typ      Type
 	deadline *time.Timer // filter is inactive when deadline triggers
-	hashes   []common.Hash
+	hashes   []common.Hash512
 	fullTx   bool
 	txs      []*types.Transaction
 	crit     FilterCriteria
@@ -129,6 +153,7 @@ func (api *FilterAPI) NewPendingTransactionFilter(fullTx *bool) rpc.ID {
 	api.filtersMu.Unlock()
 
 	go func() {
+		defer pendingTxSub.Unsubscribe()
 		for {
 			select {
 			case pTx := <-pendingTxs:
@@ -141,6 +166,7 @@ func (api *FilterAPI) NewPendingTransactionFilter(fullTx *bool) rpc.ID {
 				api.filtersMu.Lock()
 				delete(api.filters, pendingTxSub.ID)
 				api.filtersMu.Unlock()
+				pendingTxSub.Unsubscribe()
 				return
 			}
 		}
@@ -158,11 +184,13 @@ func (api *FilterAPI) NewPendingTransactions(ctx context.Context, fullTx *bool) 
 		return &rpc.Subscription{}, rpc.ErrNotificationsUnsupported
 	}
 
-	rpcSub := notifier.CreateSubscription()
+	var (
+		rpcSub       = notifier.CreateSubscription()
+		txs          = make(chan []*types.Transaction, 128)
+		pendingTxSub = api.events.SubscribePendingTxs(txs)
+	)
 
 	go func() {
-		txs := make(chan []*types.Transaction, 128)
-		pendingTxSub := api.events.SubscribePendingTxs(txs)
 		defer pendingTxSub.Unsubscribe()
 
 		chainConfig := api.sys.backend.ChainConfig()
@@ -199,10 +227,11 @@ func (api *FilterAPI) NewBlockFilter() rpc.ID {
 	)
 
 	api.filtersMu.Lock()
-	api.filters[headerSub.ID] = &filter{typ: BlocksSubscription, deadline: time.NewTimer(api.timeout), hashes: make([]common.Hash, 0), s: headerSub}
+	api.filters[headerSub.ID] = &filter{typ: BlocksSubscription, deadline: time.NewTimer(api.timeout), hashes: make([]common.Hash512, 0), s: headerSub}
 	api.filtersMu.Unlock()
 
 	go func() {
+		defer headerSub.Unsubscribe()
 		for {
 			select {
 			case h := <-headers:
@@ -230,11 +259,13 @@ func (api *FilterAPI) NewHeads(ctx context.Context) (*rpc.Subscription, error) {
 		return &rpc.Subscription{}, rpc.ErrNotificationsUnsupported
 	}
 
-	rpcSub := notifier.CreateSubscription()
+	var (
+		rpcSub     = notifier.CreateSubscription()
+		headers    = make(chan *types.Header)
+		headersSub = api.events.SubscribeNewHeads(headers)
+	)
 
 	go func() {
-		headers := make(chan *types.Header)
-		headersSub := api.events.SubscribeNewHeads(headers)
 		defer headersSub.Unsubscribe()
 
 		for {
@@ -311,6 +342,7 @@ func (api *FilterAPI) NewFilter(crit FilterCriteria) (rpc.ID, error) {
 	api.filtersMu.Unlock()
 
 	go func() {
+		defer logsSub.Unsubscribe()
 		for {
 			select {
 			case l := <-logs:
@@ -333,9 +365,10 @@ func (api *FilterAPI) NewFilter(crit FilterCriteria) (rpc.ID, error) {
 
 // GetLogs returns logs matching the given argument that are stored within the state.
 func (api *FilterAPI) GetLogs(ctx context.Context, crit FilterCriteria) ([]*types.Log, error) {
-	if len(crit.Topics) > maxTopics {
-		return nil, errExceedMaxTopics
+	if err := api.sys.ValidateLogCriteria(crit.Addresses, crit.Topics); err != nil {
+		return nil, err
 	}
+
 	var filter *Filter
 	if crit.BlockHash != nil {
 		// Block filter requested, construct a single-shot filter
@@ -350,11 +383,11 @@ func (api *FilterAPI) GetLogs(ctx context.Context, crit FilterCriteria) ([]*type
 		if crit.ToBlock != nil {
 			end = crit.ToBlock.Int64()
 		}
-		if begin > 0 && end > 0 && begin > end {
+		if begin >= 0 && end >= 0 && begin > end {
 			return nil, errInvalidBlockRange
 		}
 		// Construct the range filter
-		filter = api.sys.NewRangeFilter(begin, end, crit.Addresses, crit.Topics)
+		filter = api.sys.NewRangeFilter(begin, end, crit.Addresses, crit.Topics, api.sys.RangeLimit())
 	}
 	// Run the filter and return all the logs
 	logs, err := filter.Logs(ctx)
@@ -405,7 +438,7 @@ func (api *FilterAPI) GetFilterLogs(ctx context.Context, id rpc.ID) ([]*types.Lo
 			end = f.crit.ToBlock.Int64()
 		}
 		// Construct the range filter
-		filter = api.sys.NewRangeFilter(begin, end, f.crit.Addresses, f.crit.Topics)
+		filter = api.sys.NewRangeFilter(begin, end, f.crit.Addresses, f.crit.Topics, api.sys.RangeLimit())
 	}
 	// Run the filter and return all the logs
 	logs, err := filter.Logs(ctx)
@@ -418,7 +451,8 @@ func (api *FilterAPI) GetFilterLogs(ctx context.Context, id rpc.ID) ([]*types.Lo
 // GetFilterChanges returns the logs for the filter with the given id since
 // last time it was called. This can be used for polling.
 //
-// For pending transaction and block filters the result is []common.Hash.
+// For pending transaction filters the result is []common.Hash512, for block filters
+// it is []common.Hash512.
 // (pending)Log filters return []Log.
 func (api *FilterAPI) GetFilterChanges(id rpc.ID) (any, error) {
 	api.filtersMu.Lock()
@@ -449,7 +483,7 @@ func (api *FilterAPI) GetFilterChanges(id rpc.ID) (any, error) {
 				f.txs = nil
 				return txs, nil
 			} else {
-				hashes := make([]common.Hash, 0, len(f.txs))
+				hashes := make([]common.Hash512, 0, len(f.txs))
 				for _, tx := range f.txs {
 					hashes = append(hashes, tx.Hash())
 				}
@@ -468,9 +502,9 @@ func (api *FilterAPI) GetFilterChanges(id rpc.ID) (any, error) {
 
 // returnHashes is a helper that will return an empty hash array case the given hash array is nil,
 // otherwise the given hashes array is returned.
-func returnHashes(hashes []common.Hash) []common.Hash {
+func returnHashes(hashes []common.Hash512) []common.Hash512 {
 	if hashes == nil {
-		return []common.Hash{}
+		return []common.Hash512{}
 	}
 	return hashes
 }
@@ -487,7 +521,7 @@ func returnLogs(logs []*types.Log) []*types.Log {
 // UnmarshalJSON sets *args fields with given data.
 func (args *FilterCriteria) UnmarshalJSON(data []byte) error {
 	type input struct {
-		BlockHash *common.Hash     `json:"blockHash"`
+		BlockHash *common.Hash512  `json:"blockHash"`
 		FromBlock *rpc.BlockNumber `json:"fromBlock"`
 		ToBlock   *rpc.BlockNumber `json:"toBlock"`
 		Addresses any              `json:"address"`
@@ -557,7 +591,7 @@ func (args *FilterCriteria) UnmarshalJSON(data []byte) error {
 
 			case string:
 				// match specific topic
-				top, err := decodeTopic(topic)
+				top, err := common.ParseLogTopic(topic)
 				if err != nil {
 					return err
 				}
@@ -575,7 +609,7 @@ func (args *FilterCriteria) UnmarshalJSON(data []byte) error {
 						break
 					}
 					if topic, ok := rawTopic.(string); ok {
-						parsed, err := decodeTopic(topic)
+						parsed, err := common.ParseLogTopic(topic)
 						if err != nil {
 							return err
 						}
@@ -599,12 +633,4 @@ func decodeAddress(s string) (common.Address, error) {
 		err = fmt.Errorf("hex has invalid length %d after decoding; expected %d for address", len(b), common.AddressLength)
 	}
 	return common.BytesToAddress(b), err
-}
-
-func decodeTopic(s string) (common.LogTopic, error) {
-	b, err := hexutil.Decode(s)
-	if err == nil && len(b) != common.LogTopicLength {
-		err = fmt.Errorf("hex has invalid length %d after decoding; expected %d for topic", len(b), common.LogTopicLength)
-	}
-	return common.BytesToLogTopic(b), err
 }

@@ -98,7 +98,7 @@ func TestMLDSA87VerifyWithAddr_HappyPath(t *testing.T) {
 	pk, sig := newMLDSA87SigForTest(t, msgRep, defaultCtx)
 	addr := addrFromPK(pk)
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, msgRep, sig, pk, defaultCtx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -115,7 +115,7 @@ func TestMLDSA87VerifyWithAddr_EmptyCtxValid(t *testing.T) {
 	pk, sig := newMLDSA87SigForTest(t, msgRep, nil)
 	addr := addrFromPK(pk)
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, msgRep, sig, pk, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -133,7 +133,7 @@ func TestMLDSA87VerifyWithAddr_MaxCtxValid(t *testing.T) {
 	pk, sig := newMLDSA87SigForTest(t, msgRep, ctx)
 	addr := addrFromPK(pk)
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, msgRep, sig, pk, ctx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -153,7 +153,7 @@ func TestMLDSA87VerifyWithAddr_CtxMismatchRejected(t *testing.T) {
 	pk, sig := newMLDSA87SigForTest(t, msgRep, signCtx)
 	addr := addrFromPK(pk)
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, msgRep, sig, pk, verifyCtx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -171,7 +171,7 @@ func TestMLDSA87VerifyWithAddr_WrongAddress(t *testing.T) {
 	wrongPK, _ := newMLDSA87SigForTest(t, msgRep, defaultCtx)
 	wrongAddr := addrFromPK(wrongPK)
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(wrongAddr, msgRep, sig, pk, defaultCtx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -189,7 +189,7 @@ func TestMLDSA87VerifyWithAddr_TamperedSig(t *testing.T) {
 	copy(tampered, sig)
 	tampered[0] ^= 0xFF
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, msgRep, tampered, pk, defaultCtx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -206,7 +206,7 @@ func TestMLDSA87VerifyWithAddr_TamperedMsg(t *testing.T) {
 	tamperedMsg := msgRep
 	tamperedMsg[0] ^= 0x01
 
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	out, err := p.Run(buildInput(addr, tamperedMsg, sig, pk, defaultCtx))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -215,7 +215,7 @@ func TestMLDSA87VerifyWithAddr_TamperedMsg(t *testing.T) {
 }
 
 func TestMLDSA87_InvalidInputLengthRejected(t *testing.T) {
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	for _, size := range []int{0, 100, mldsa87MinInputSize - 1, mldsa87MaxInputSize + 1} {
 		if _, err := p.Run(make([]byte, size)); err == nil {
 			t.Errorf("expected error for input length %d, got nil", size)
@@ -243,7 +243,7 @@ func TestMLDSA87_CanonicalTrueFreshBuffer(t *testing.T) {
 
 func TestMLDSA87VerifyRequiredGas(t *testing.T) {
 	// Gas is flat — same value for any valid input size (7347..7602).
-	p := &mldsa87Verify{}
+	p := &mldsa87VerifyWithAddr{}
 	minGas := p.RequiredGas(make([]byte, mldsa87MinInputSize))
 	maxGas := p.RequiredGas(make([]byte, mldsa87MaxInputSize))
 	if minGas != maxGas {

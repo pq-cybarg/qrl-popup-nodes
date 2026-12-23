@@ -353,11 +353,6 @@ web3._extend({
 			inputFormatter:[null, null],
 		}),
 		new web3._extend.Method({
-			name: 'freezeClient',
-			call: 'debug_freezeClient',
-			params: 1,
-		}),
-		new web3._extend.Method({
 			name: 'getAccessibleState',
 			call: 'debug_getAccessibleState',
 			params: 2,
@@ -409,12 +404,6 @@ web3._extend({
 			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null]
 		}),
 		new web3._extend.Method({
-			name: 'resend',
-			call: 'qrl_resend',
-			params: 3,
-			inputFormatter: [web3._extend.formatters.inputTransactionFormatter, web3._extend.utils.fromDecimal, web3._extend.utils.fromDecimal]
-		}),
-		new web3._extend.Method({
 			name: 'signTransaction',
 			call: 'qrl_signTransaction',
 			params: 1,
@@ -426,12 +415,6 @@ web3._extend({
 			params: 2,
 			inputFormatter: [web3._extend.formatters.inputCallFormatter, web3._extend.formatters.inputBlockNumberFormatter],
 			outputFormatter: web3._extend.utils.toDecimal
-		}),
-		new web3._extend.Method({
-			name: 'submitTransaction',
-			call: 'qrl_submitTransaction',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputTransactionFormatter]
 		}),
 		new web3._extend.Method({
 			name: 'fillTransaction',
@@ -470,7 +453,7 @@ web3._extend({
 		new web3._extend.Method({
 			name: 'getRawTransactionFromBlock',
 			call: function(args) {
-				return (web3._extend.utils.isString(args[0]) && args[0].indexOf('0x') === 0) ? 'qrl_getRawTransactionByBlockHashAndIndex' : 'qrl_getRawTransactionByBlockNumberAndIndex';
+				return web3._extend.utils.isBlockHash(args[0]) ? 'qrl_getRawTransactionByBlockHashAndIndex' : 'qrl_getRawTransactionByBlockNumberAndIndex';
 			},
 			params: 2,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, web3._extend.utils.toHex]
@@ -479,7 +462,7 @@ web3._extend({
 			name: 'getProof',
 			call: 'qrl_getProof',
 			params: 3,
-			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null, web3._extend.formatters.inputBlockNumberFormatter]
+			inputFormatter: [web3._extend.formatters.inputAddressFormatter, null, web3._extend.formatters.inputDefaultBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
 			name: 'createAccessList',
@@ -508,6 +491,12 @@ web3._extend({
 			name: 'getBlockReceipts',
 			call: 'qrl_getBlockReceipts',
 			params: 1,
+			inputFormatter: [function(block) {
+				if (typeof block === 'number' || web3._extend.utils.isBigNumber(block)) {
+					return web3._extend.utils.toHex(block);
+				}
+				return block;
+			}],
 		}),
 	],
 	properties: [

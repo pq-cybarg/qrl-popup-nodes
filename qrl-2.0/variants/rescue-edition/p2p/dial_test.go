@@ -394,6 +394,189 @@ func TestDialSchedResolve(t *testing.T) {
 	})
 }
 
+// This test checks that the scheduler can inspect a static dial task while the
+// task is resolving its destination. Resolving replaces the destination, so
+// the two would race if access to it was not synchronized. The test is only
+// effective when run with the race detector.
+func TestDialSchedResolveRace(t *testing.T) {
+	t.Parallel()
+
+	var (
+		node      = newNode(uintID(0x01), "")
+		resolved  = newNode(uintID(0x01), "127.0.0.1:30303")
+		resolving = make(chan struct{}, 1)
+		release   = make(chan struct{})
+		dialed    = make(chan *qnode.Node, 1)
+	)
+	config := dialConfig{
+		maxActiveDials: 1,
+		maxDialPeers:   1,
+		resolver: dialTestResolverFunc(func(*qnode.Node) *qnode.Node {
+			select {
+			case resolving <- struct{}{}:
+			default:
+			}
+			<-release
+			return resolved
+		}),
+		dialer: dialTestDialerFunc(func(_ context.Context, n *qnode.Node) (net.Conn, error) {
+			select {
+			case dialed <- n:
+			default:
+			}
+			return nil, errors.New("dial failed")
+		}),
+	}
+	setup := func(net.Conn, connFlag, *qnode.Node) error { return nil }
+	d := newDialScheduler(config, newDialTestIterator(), setup)
+	defer d.stop()
+
+	// The static node has no IP, so its dial task starts by resolving it.
+	d.addStatic(node)
+	select {
+	case <-resolving:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolver not called")
+	}
+
+	// While the task is busy, removing a peer with the same ID makes the
+	// scheduler check whether the task can go back into the static pool.
+	d.peerRemoved(&conn{flags: inboundConn, node: resolved})
+	close(release)
+
+	// The task continues with the resolved destination.
+	select {
+	case n := <-dialed:
+		if n != resolved {
+			t.Fatalf("wrong dial destination: got %v, want %v", n, resolved)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolved node not dialed")
+	}
+}
+
+// This test checks that nodes with pending inbound connections are not dialed.
+func TestDialSchedPendingInbound(t *testing.T) {
+	t.Parallel()
+
+	config := dialConfig{
+		maxActiveDials: 5,
+		maxDialPeers:   4,
+	}
+	runDialTest(t, config, []dialTestRound{
+		// 2 peers are connected, leaving 2 dial slots.
+		// Node 0x03 has a pending inbound connection.
+		// Discovered nodes 0x03, 0x04, 0x05 but only 0x04 and 0x05 should be dialed.
+		{
+			peersAdded: []*conn{
+				{flags: dynDialedConn, node: newNode(uintID(0x01), "127.0.0.1:30303")},
+				{flags: dynDialedConn, node: newNode(uintID(0x02), "127.0.0.2:30303")},
+			},
+			update: func(d *dialScheduler) {
+				d.inboundPending(uintID(0x03))
+			},
+			discovered: []*qnode.Node{
+				newNode(uintID(0x03), "127.0.0.3:30303"), // not dialed because pending inbound
+				newNode(uintID(0x04), "127.0.0.4:30303"),
+				newNode(uintID(0x05), "127.0.0.5:30303"),
+			},
+			wantNewDials: []*qnode.Node{
+				newNode(uintID(0x04), "127.0.0.4:30303"),
+				newNode(uintID(0x05), "127.0.0.5:30303"),
+			},
+		},
+		// Pending inbound connection for 0x03 completes successfully.
+		// Node 0x03 becomes a connected peer.
+		// One dial slot remains, node 0x06 is dialed.
+		{
+			update: func(d *dialScheduler) {
+				// Pending inbound completes
+				d.inboundCompleted(uintID(0x03))
+			},
+			peersAdded: []*conn{
+				{flags: inboundConn, node: newNode(uintID(0x03), "127.0.0.3:30303")},
+			},
+			succeeded: []qnode.ID{
+				uintID(0x04),
+			},
+			failed: []qnode.ID{
+				uintID(0x05),
+			},
+			discovered: []*qnode.Node{
+				newNode(uintID(0x03), "127.0.0.3:30303"), // not dialed, now connected
+				newNode(uintID(0x06), "127.0.0.6:30303"),
+			},
+			wantNewDials: []*qnode.Node{
+				newNode(uintID(0x06), "127.0.0.6:30303"),
+			},
+		},
+		// Inbound peer 0x03 disconnects.
+		// Another pending inbound starts for 0x07.
+		// Only 0x03 should be dialed, not 0x07.
+		{
+			peersRemoved: []qnode.ID{
+				uintID(0x03),
+			},
+			update: func(d *dialScheduler) {
+				d.inboundPending(uintID(0x07))
+			},
+			discovered: []*qnode.Node{
+				newNode(uintID(0x03), "127.0.0.3:30303"),
+				newNode(uintID(0x07), "127.0.0.7:30303"), // not dialed because pending inbound
+			},
+			wantNewDials: []*qnode.Node{
+				newNode(uintID(0x03), "127.0.0.3:30303"),
+			},
+		},
+	})
+}
+
+// This test checks that a static node waiting in the static pool is not dialed
+// while it has a pending inbound connection, and that it can be dialed again
+// when that connection fails.
+func TestDialSchedPendingInboundStatic(t *testing.T) {
+	t.Parallel()
+
+	config := dialConfig{
+		maxActiveDials: 5,
+		maxDialPeers:   2,
+	}
+	runDialTest(t, config, []dialTestRound{
+		// All dial slots are in use, static node 0x03 waits in the pool.
+		{
+			peersAdded: []*conn{
+				{flags: dynDialedConn, node: newNode(uintID(0x01), "127.0.0.1:30303")},
+				{flags: dynDialedConn, node: newNode(uintID(0x02), "127.0.0.2:30303")},
+			},
+			update: func(d *dialScheduler) {
+				d.addStatic(newNode(uintID(0x03), "127.0.0.3:30303"))
+			},
+		},
+		// An inbound connection from 0x03 is in progress.
+		{
+			update: func(d *dialScheduler) {
+				d.inboundPending(uintID(0x03))
+			},
+		},
+		// Peer 0x01 drops, freeing a dial slot. 0x03 is not dialed
+		// because its inbound connection is still pending.
+		{
+			peersRemoved: []qnode.ID{
+				uintID(0x01),
+			},
+		},
+		// The inbound connection fails, 0x03 is dialed.
+		{
+			update: func(d *dialScheduler) {
+				d.inboundCompleted(uintID(0x03))
+			},
+			wantNewDials: []*qnode.Node{
+				newNode(uintID(0x03), "127.0.0.3:30303"),
+			},
+		},
+	})
+}
+
 // -------
 // Code below here is the framework for the tests above.
 
@@ -669,4 +852,18 @@ func (t *dialTestResolver) Resolve(n *qnode.Node) *qnode.Node {
 
 	t.calls = append(t.calls, n.ID())
 	return t.answers[n.ID()]
+}
+
+// dialTestResolverFunc adapts a function to the nodeResolver interface.
+type dialTestResolverFunc func(*qnode.Node) *qnode.Node
+
+func (f dialTestResolverFunc) Resolve(n *qnode.Node) *qnode.Node {
+	return f(n)
+}
+
+// dialTestDialerFunc adapts a function to the NodeDialer interface.
+type dialTestDialerFunc func(context.Context, *qnode.Node) (net.Conn, error)
+
+func (f dialTestDialerFunc) Dial(ctx context.Context, n *qnode.Node) (net.Conn, error) {
+	return f(ctx, n)
 }

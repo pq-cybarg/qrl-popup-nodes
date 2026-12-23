@@ -91,7 +91,7 @@ func testFork(t *testing.T, blockchain *BlockChain, i, n int, full bool, scheme 
 	defer blockchain2.Stop()
 
 	// Assert the chains have the same header/block at #i
-	var hash1, hash2 common.Hash
+	var hash1, hash2 common.Hash512
 	if full {
 		hash1 = blockchain.GetBlockByNumber(uint64(i)).Hash()
 		hash2 = blockchain2.GetBlockByNumber(uint64(i)).Hash()
@@ -196,7 +196,7 @@ func testLastBlock(t *testing.T, scheme string) {
 
 // Test inserts the blocks/headers after the fork choice rule is changed.
 // The chain is reorged to whatever specified.
-func testInsertAfterMerge(t *testing.T, blockchain *BlockChain, i, n int, full bool, scheme string) {
+func testInsertPoS(t *testing.T, blockchain *BlockChain, i, n int, full bool, scheme string) {
 	// Copy old chain up to #i into a new db
 	genDb, _, blockchain2, err := newCanonical(beacon.NewFaker(), i, full, scheme)
 	if err != nil {
@@ -205,7 +205,7 @@ func testInsertAfterMerge(t *testing.T, blockchain *BlockChain, i, n int, full b
 	defer blockchain2.Stop()
 
 	// Assert the chains have the same header/block at #i
-	var hash1, hash2 common.Hash
+	var hash1, hash2 common.Hash512
 	if full {
 		hash1 = blockchain.GetBlockByNumber(uint64(i)).Hash()
 		hash2 = blockchain2.GetBlockByNumber(uint64(i)).Hash()
@@ -273,16 +273,16 @@ func testExtendCanonical(t *testing.T, full bool, scheme string) {
 
 // Tests that given a starting canonical chain of a given size, it can be extended
 // with various length chains.
-func TestExtendCanonicalHeadersAfterMerge(t *testing.T) {
-	testExtendCanonicalAfterMerge(t, false, rawdb.HashScheme)
-	testExtendCanonicalAfterMerge(t, false, rawdb.PathScheme)
+func TestExtendCanonicalHeadersPoS(t *testing.T) {
+	testExtendCanonicalPoS(t, false, rawdb.HashScheme)
+	testExtendCanonicalPoS(t, false, rawdb.PathScheme)
 }
-func TestExtendCanonicalBlocksAfterMerge(t *testing.T) {
-	testExtendCanonicalAfterMerge(t, true, rawdb.HashScheme)
-	testExtendCanonicalAfterMerge(t, true, rawdb.PathScheme)
+func TestExtendCanonicalBlocksPoS(t *testing.T) {
+	testExtendCanonicalPoS(t, true, rawdb.HashScheme)
+	testExtendCanonicalPoS(t, true, rawdb.PathScheme)
 }
 
-func testExtendCanonicalAfterMerge(t *testing.T, full bool, scheme string) {
+func testExtendCanonicalPoS(t *testing.T, full bool, scheme string) {
 	length := 5
 
 	// Make first chain starting from genesis
@@ -292,8 +292,8 @@ func testExtendCanonicalAfterMerge(t *testing.T, full bool, scheme string) {
 	}
 	defer processor.Stop()
 
-	testInsertAfterMerge(t, processor, length, 1, full, scheme)
-	testInsertAfterMerge(t, processor, length, 10, full, scheme)
+	testInsertPoS(t, processor, length, 1, full, scheme)
+	testInsertPoS(t, processor, length, 10, full, scheme)
 }
 
 // Tests that given a starting canonical chain of a given size, creating shorter
@@ -328,16 +328,16 @@ func testShorterFork(t *testing.T, full bool, scheme string) {
 
 // Tests that given a starting canonical chain of a given size, creating shorter
 // forks do not take canonical ownership.
-func TestShorterForkHeadersAfterMerge(t *testing.T) {
-	testShorterForkAfterMerge(t, false, rawdb.HashScheme)
-	testShorterForkAfterMerge(t, false, rawdb.PathScheme)
+func TestShorterForkHeadersPoS(t *testing.T) {
+	testShorterForkPoS(t, false, rawdb.HashScheme)
+	testShorterForkPoS(t, false, rawdb.PathScheme)
 }
-func TestShorterForkBlocksAfterMerge(t *testing.T) {
-	testShorterForkAfterMerge(t, true, rawdb.HashScheme)
-	testShorterForkAfterMerge(t, true, rawdb.PathScheme)
+func TestShorterForkBlocksPoS(t *testing.T) {
+	testShorterForkPoS(t, true, rawdb.HashScheme)
+	testShorterForkPoS(t, true, rawdb.PathScheme)
 }
 
-func testShorterForkAfterMerge(t *testing.T, full bool, scheme string) {
+func testShorterForkPoS(t *testing.T, full bool, scheme string) {
 	length := 10
 
 	// Make first chain starting from genesis
@@ -347,12 +347,12 @@ func testShorterForkAfterMerge(t *testing.T, full bool, scheme string) {
 	}
 	defer processor.Stop()
 
-	testInsertAfterMerge(t, processor, 0, 3, full, scheme)
-	testInsertAfterMerge(t, processor, 0, 7, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 1, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 7, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 3, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 4, full, scheme)
+	testInsertPoS(t, processor, 0, 3, full, scheme)
+	testInsertPoS(t, processor, 0, 7, full, scheme)
+	testInsertPoS(t, processor, 1, 1, full, scheme)
+	testInsertPoS(t, processor, 1, 7, full, scheme)
+	testInsertPoS(t, processor, 5, 3, full, scheme)
+	testInsertPoS(t, processor, 5, 4, full, scheme)
 }
 
 // Tests that given a starting canonical chain of a given size, creating longer
@@ -376,26 +376,26 @@ func testLongerFork(t *testing.T, full bool, scheme string) {
 	}
 	defer processor.Stop()
 
-	testInsertAfterMerge(t, processor, 0, 11, full, scheme)
-	testInsertAfterMerge(t, processor, 0, 15, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 10, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 12, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 6, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 8, full, scheme)
+	testInsertPoS(t, processor, 0, 11, full, scheme)
+	testInsertPoS(t, processor, 0, 15, full, scheme)
+	testInsertPoS(t, processor, 1, 10, full, scheme)
+	testInsertPoS(t, processor, 1, 12, full, scheme)
+	testInsertPoS(t, processor, 5, 6, full, scheme)
+	testInsertPoS(t, processor, 5, 8, full, scheme)
 }
 
 // Tests that given a starting canonical chain of a given size, creating longer
 // forks do take canonical ownership.
-func TestLongerForkHeadersAfterMerge(t *testing.T) {
-	testLongerForkAfterMerge(t, false, rawdb.HashScheme)
-	testLongerForkAfterMerge(t, false, rawdb.PathScheme)
+func TestLongerForkHeadersPoS(t *testing.T) {
+	testLongerForkPoS(t, false, rawdb.HashScheme)
+	testLongerForkPoS(t, false, rawdb.PathScheme)
 }
-func TestLongerForkBlocksAfterMerge(t *testing.T) {
-	testLongerForkAfterMerge(t, true, rawdb.HashScheme)
-	testLongerForkAfterMerge(t, true, rawdb.PathScheme)
+func TestLongerForkBlocksPoS(t *testing.T) {
+	testLongerForkPoS(t, true, rawdb.HashScheme)
+	testLongerForkPoS(t, true, rawdb.PathScheme)
 }
 
-func testLongerForkAfterMerge(t *testing.T, full bool, scheme string) {
+func testLongerForkPoS(t *testing.T, full bool, scheme string) {
 	length := 10
 
 	// Make first chain starting from genesis
@@ -405,12 +405,12 @@ func testLongerForkAfterMerge(t *testing.T, full bool, scheme string) {
 	}
 	defer processor.Stop()
 
-	testInsertAfterMerge(t, processor, 0, 11, full, scheme)
-	testInsertAfterMerge(t, processor, 0, 15, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 10, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 12, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 6, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 8, full, scheme)
+	testInsertPoS(t, processor, 0, 11, full, scheme)
+	testInsertPoS(t, processor, 0, 15, full, scheme)
+	testInsertPoS(t, processor, 1, 10, full, scheme)
+	testInsertPoS(t, processor, 1, 12, full, scheme)
+	testInsertPoS(t, processor, 5, 6, full, scheme)
+	testInsertPoS(t, processor, 5, 8, full, scheme)
 }
 
 // Tests that given a starting canonical chain of a given size, creating equal
@@ -445,16 +445,16 @@ func testEqualFork(t *testing.T, full bool, scheme string) {
 
 // Tests that given a starting canonical chain of a given size, creating equal
 // forks do take canonical ownership.
-func TestEqualForkHeadersAfterMerge(t *testing.T) {
-	testEqualForkAfterMerge(t, false, rawdb.HashScheme)
-	testEqualForkAfterMerge(t, false, rawdb.PathScheme)
+func TestEqualForkHeadersPoS(t *testing.T) {
+	testEqualForkPoS(t, false, rawdb.HashScheme)
+	testEqualForkPoS(t, false, rawdb.PathScheme)
 }
-func TestEqualForkBlocksAfterMerge(t *testing.T) {
-	testEqualForkAfterMerge(t, true, rawdb.HashScheme)
-	testEqualForkAfterMerge(t, true, rawdb.PathScheme)
+func TestEqualForkBlocksPoS(t *testing.T) {
+	testEqualForkPoS(t, true, rawdb.HashScheme)
+	testEqualForkPoS(t, true, rawdb.PathScheme)
 }
 
-func testEqualForkAfterMerge(t *testing.T, full bool, scheme string) {
+func testEqualForkPoS(t *testing.T, full bool, scheme string) {
 	length := 10
 
 	// Make first chain starting from genesis
@@ -464,12 +464,12 @@ func testEqualForkAfterMerge(t *testing.T, full bool, scheme string) {
 	}
 	defer processor.Stop()
 
-	testInsertAfterMerge(t, processor, 0, 10, full, scheme)
-	testInsertAfterMerge(t, processor, 1, 9, full, scheme)
-	testInsertAfterMerge(t, processor, 2, 8, full, scheme)
-	testInsertAfterMerge(t, processor, 5, 5, full, scheme)
-	testInsertAfterMerge(t, processor, 6, 4, full, scheme)
-	testInsertAfterMerge(t, processor, 9, 1, full, scheme)
+	testInsertPoS(t, processor, 0, 10, full, scheme)
+	testInsertPoS(t, processor, 1, 9, full, scheme)
+	testInsertPoS(t, processor, 2, 8, full, scheme)
+	testInsertPoS(t, processor, 5, 5, full, scheme)
+	testInsertPoS(t, processor, 6, 4, full, scheme)
+	testInsertPoS(t, processor, 9, 1, full, scheme)
 }
 
 // Tests that chains missing links do not get accepted by the processor.
@@ -685,7 +685,7 @@ func testFastVsFullChains(t *testing.T, scheme string) {
 			Alloc:   GenesisAlloc{address: {Balance: funds}},
 			BaseFee: big.NewInt(params.InitialBaseFee),
 		}
-		signer = types.LatestSigner(gspec.Config)
+		signer = types.NewZondSigner(gspec.Config.ChainID)
 	)
 	_, blocks, receipts := GenerateChainWithGenesis(gspec, beacon.NewFaker(), 1024, func(i int, block *BlockGen) {
 		block.SetCoinbase(common.Address{0x00})
@@ -937,7 +937,7 @@ func testChainTxReorgs(t *testing.T, scheme string) {
 				addr3: {Balance: big.NewInt(1000000000000000000)},
 			},
 		}
-		signer = types.LatestSigner(gspec.Config)
+		signer = types.NewZondSigner(gspec.Config.ChainID)
 	)
 
 	// Create two transactions shared between the chains:
@@ -1051,7 +1051,7 @@ func testLogReorgs(t *testing.T, scheme string) {
 		// this code generates a log
 		code   = common.Hex2Bytes("60006000c06001601160003960016000f300")
 		gspec  = &Genesis{Config: params.TestChainConfig, Alloc: GenesisAlloc{addr1: {Balance: big.NewInt(1000000000000000000)}}}
-		signer = types.LatestSigner(gspec.Config)
+		signer = types.NewZondSigner(gspec.Config.ChainID)
 	)
 
 	blockchain, _ := NewBlockChain(rawdb.NewMemoryDatabase(), DefaultCacheConfigWithScheme(scheme), gspec, beacon.NewFaker(), vm.Config{}, nil)
@@ -1115,7 +1115,7 @@ func testLogRebirth(t *testing.T, scheme string) {
 		wallet1       = testutil.LoadAccount(t, "alice").Wallet(t)
 		addr1         = wallet1.GetAddress()
 		gspec         = &Genesis{Config: params.TestChainConfig, Alloc: GenesisAlloc{addr1: {Balance: big.NewInt(1000000000000000000)}}}
-		signer        = types.LatestSigner(gspec.Config)
+		signer        = types.NewZondSigner(gspec.Config.ChainID)
 		engine        = beacon.NewFaker()
 		blockchain, _ = NewBlockChain(rawdb.NewMemoryDatabase(), DefaultCacheConfigWithScheme(scheme), gspec, engine, vm.Config{}, nil)
 	)
@@ -1227,92 +1227,6 @@ func checkLogEvents(t *testing.T, logsCh <-chan []*types.Log, rmLogsCh <-chan Re
 	}
 }
 
-func TestReorgSideEvent(t *testing.T) {
-	testReorgSideEvent(t, rawdb.HashScheme)
-	testReorgSideEvent(t, rawdb.PathScheme)
-}
-
-func testReorgSideEvent(t *testing.T, scheme string) {
-	var (
-		wallet1 = testutil.LoadAccount(t, "alice").Wallet(t)
-		addr1   = wallet1.GetAddress()
-		gspec   = &Genesis{
-			Config: params.TestChainConfig,
-			Alloc:  GenesisAlloc{addr1: {Balance: big.NewInt(1000000000000000000)}},
-		}
-		signer = types.LatestSigner(gspec.Config)
-	)
-	blockchain, _ := NewBlockChain(rawdb.NewMemoryDatabase(), DefaultCacheConfigWithScheme(scheme), gspec, beacon.NewFaker(), vm.Config{}, nil)
-	defer blockchain.Stop()
-
-	_, chain, _ := GenerateChainWithGenesis(gspec, beacon.NewFaker(), 3, func(i int, gen *BlockGen) {})
-	if _, err := blockchain.InsertChain(chain); err != nil {
-		t.Fatalf("failed to insert chain: %v", err)
-	}
-
-	_, replacementBlocks, _ := GenerateChainWithGenesis(gspec, beacon.NewFaker(), 4, func(i int, gen *BlockGen) {
-		tx := types.NewTx(&types.DynamicFeeTx{
-			Nonce:     gen.TxNonce(addr1),
-			Value:     new(big.Int),
-			Gas:       1000000,
-			GasFeeCap: gen.header.BaseFee,
-			Data:      nil,
-		})
-		tx, err := types.SignTx(tx, signer, wallet1)
-		if i == 2 {
-			gen.OffsetTime(-9)
-		}
-		if err != nil {
-			t.Fatalf("failed to create tx: %v", err)
-		}
-		gen.AddTx(tx)
-	})
-	chainSideCh := make(chan ChainSideEvent, 64)
-	blockchain.SubscribeChainSideEvent(chainSideCh)
-	if _, err := blockchain.InsertChain(replacementBlocks); err != nil {
-		t.Fatalf("failed to insert chain: %v", err)
-	}
-
-	expectedSideHashes := map[common.Hash]bool{
-		chain[0].Hash(): true,
-		chain[1].Hash(): true,
-		chain[2].Hash(): true,
-	}
-
-	i := 0
-
-	const timeoutDura = 10 * time.Second
-	timeout := time.NewTimer(timeoutDura)
-done:
-	for {
-		select {
-		case ev := <-chainSideCh:
-			block := ev.Block
-			if _, ok := expectedSideHashes[block.Hash()]; !ok {
-				t.Errorf("%d: didn't expect %x to be in side chain", i, block.Hash())
-			}
-			i++
-
-			if i == len(expectedSideHashes) {
-				timeout.Stop()
-
-				break done
-			}
-			timeout.Reset(timeoutDura)
-
-		case <-timeout.C:
-			t.Fatal("Timeout. Possibly not all blocks were triggered for sideevent")
-		}
-	}
-
-	// make sure no more events are fired
-	select {
-	case e := <-chainSideCh:
-		t.Errorf("unexpected event fired: %v", e)
-	case <-time.After(250 * time.Millisecond):
-	}
-}
-
 // Tests if the canonical block can be fetched from the database during chain insertion.
 func TestCanonicalBlockRetrieval(t *testing.T) {
 	testCanonicalBlockRetrieval(t, rawdb.HashScheme)
@@ -1338,7 +1252,7 @@ func testCanonicalBlockRetrieval(t *testing.T, scheme string) {
 			// try to retrieve a block by its canonical hash and see if the block data can be retrieved.
 			for {
 				ch := rawdb.ReadCanonicalHash(blockchain.db, block.NumberU64())
-				if ch == (common.Hash{}) {
+				if ch == (common.Hash512{}) {
 					continue // busy wait for canonical hash to be written
 				}
 				if ch != block.Hash() {
@@ -1390,7 +1304,7 @@ func testEIP161AccountRemoval(t *testing.T, scheme string) {
 		var (
 			tx     *types.Transaction
 			err    error
-			signer = types.LatestSigner(gspec.Config)
+			signer = types.NewZondSigner(gspec.Config.ChainID)
 		)
 
 		switch i {
@@ -2028,7 +1942,7 @@ func TestTransactionIndices(t *testing.T) {
 			Alloc:   GenesisAlloc{address: {Balance: funds}},
 			BaseFee: big.NewInt(params.InitialBaseFee),
 		}
-		signer = types.LatestSigner(gspec.Config)
+		signer = types.NewZondSigner(gspec.Config.ChainID)
 	)
 	_, blocks, receipts := GenerateChainWithGenesis(gspec, beacon.NewFaker(), 128, func(i int, block *BlockGen) {
 		tx := types.NewTx(&types.DynamicFeeTx{
@@ -2135,7 +2049,7 @@ func testSkipStaleTxIndicesInSnapSync(t *testing.T, scheme string) {
 		address = wallet.GetAddress()
 		funds   = big.NewInt(1000000000000000000)
 		gspec   = &Genesis{Config: params.TestChainConfig, Alloc: GenesisAlloc{address: {Balance: funds}}}
-		signer  = types.LatestSigner(gspec.Config)
+		signer  = types.NewZondSigner(gspec.Config.ChainID)
 	)
 	_, blocks, receipts := GenerateChainWithGenesis(gspec, beacon.NewFaker(), 128, func(i int, block *BlockGen) {
 		tx := types.NewTx(&types.DynamicFeeTx{
@@ -2219,7 +2133,7 @@ func testSkipStaleTxIndicesInSnapSync(t *testing.T, scheme string) {
 // Benchmarks large blocks with value transfers to non-existing accounts
 func benchmarkLargeNumberOfValueToNonexisting(b *testing.B, numTxs, numBlocks int, recipientFn func(uint64) common.Address) {
 	var (
-		address, _      = common.NewAddressFromString("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de")
+		address         = common.MustParseAddress("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de")
 		signer          = types.ZondSigner{}
 		testBankWallet  = testutil.LoadAccount(b, "alice").Wallet(b)
 		testBankAddress = testBankWallet.GetAddress()
@@ -2348,7 +2262,7 @@ func testInitThenFailCreateContract(t *testing.T, scheme string) {
 		wallet  = testutil.LoadAccount(t, "alice").Wallet(t)
 		address = wallet.GetAddress()
 		funds   = big.NewInt(1000000000000000000)
-		bb, _   = common.NewAddressFromString("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bbbb")
+		bb      = common.MustParseAddress("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bbbb")
 	)
 
 	// The bb-code needs to CREATE2 the aa contract. It consists of
@@ -2385,8 +2299,8 @@ func testInitThenFailCreateContract(t *testing.T, scheme string) {
 		byte(vm.CREATE2),
 	}...)
 
-	initHash := crypto.Keccak256Hash(initCode)
-	aa := crypto.CreateAddress2(bb, [64]byte{}, initHash[:])
+	initHash := crypto.Keccak512Hash(initCode)
+	aa := crypto.CreateAddress2(bb, [64]byte{}, initHash)
 	t.Logf("Destination address: %x\n", aa)
 
 	gspec := &Genesis{
@@ -2452,18 +2366,18 @@ func testInitThenFailCreateContract(t *testing.T, scheme string) {
 	}
 }
 
-// TestEIP2718Transition tests that an EIP-2718 transaction will be accepted
-// This is verified by sending an EIP-2930 access list transaction , which
+// TestAccessListGas tests that a typed transaction with an access list will be
+// accepted. This is verified by sending a dynamic fee transaction, which
 // specifies a single slot access, and then checking that the gas usage of a
 // hot SLOAD and a cold SLOAD are calculated correctly.
-func TestEIP2718Transition(t *testing.T) {
-	testEIP2718Transition(t, rawdb.HashScheme)
-	testEIP2718Transition(t, rawdb.PathScheme)
+func TestAccessListGas(t *testing.T) {
+	testAccessListGas(t, rawdb.HashScheme)
+	testAccessListGas(t, rawdb.PathScheme)
 }
 
-func testEIP2718Transition(t *testing.T, scheme string) {
+func testAccessListGas(t *testing.T, scheme string) {
 	var (
-		aa, _  = common.NewAddressFromString("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aaaa")
+		aa     = common.MustParseAddress("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aaaa")
 		engine = beacon.NewFaker()
 
 		// A sender who makes transactions, has some funds
@@ -2493,7 +2407,7 @@ func testEIP2718Transition(t *testing.T, scheme string) {
 		b.SetCoinbase(common.Address{1})
 
 		// One transaction to 0xAAAA
-		signer := types.LatestSigner(gspec.Config)
+		signer := types.NewZondSigner(gspec.Config.ChainID)
 		tx, _ := types.SignNewTx(wallet, signer, &types.DynamicFeeTx{
 			ChainID:   gspec.Config.ChainID,
 			Nonce:     0,
@@ -2503,7 +2417,7 @@ func testEIP2718Transition(t *testing.T, scheme string) {
 			GasTipCap: big.NewInt(0),
 			AccessList: types.AccessList{{
 				Address:     aa,
-				StorageKeys: []common.Hash{{0}},
+				StorageKeys: []common.StorageKey{{0}},
 			}},
 		})
 		b.AddTx(tx)
@@ -2530,7 +2444,7 @@ func testEIP2718Transition(t *testing.T, scheme string) {
 	}
 }
 
-// TestEIP1559Transition tests the following:
+// TestDynamicFeeTxAccounting tests the following:
 //
 //  1. A transaction whose gasFeeCap is greater than the baseFee is valid.
 //  2. Gas accounting for access lists on EIP-1559 transactions is correct.
@@ -2538,14 +2452,14 @@ func testEIP2718Transition(t *testing.T, scheme string) {
 //  4. The transaction sender pays for both the tip and baseFee.
 //  5. The coinbase receives only the partially realized tip when
 //     gasFeeCap - gasTipCap < baseFee.
-func TestEIP1559Transition(t *testing.T) {
-	testEIP1559Transition(t, rawdb.HashScheme)
-	testEIP1559Transition(t, rawdb.PathScheme)
+func TestDynamicFeeTxAccounting(t *testing.T) {
+	testDynamicFeeTxAccounting(t, rawdb.HashScheme)
+	testDynamicFeeTxAccounting(t, rawdb.PathScheme)
 }
 
-func testEIP1559Transition(t *testing.T, scheme string) {
+func testDynamicFeeTxAccounting(t *testing.T, scheme string) {
 	var (
-		aa, _  = common.NewAddressFromString("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aaaa")
+		aa     = common.MustParseAddress("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aaaa")
 		engine = beacon.NewFaker()
 
 		// A sender who makes transactions, has some funds
@@ -2575,7 +2489,7 @@ func testEIP1559Transition(t *testing.T, scheme string) {
 		}
 	)
 
-	signer := types.LatestSigner(gspec.Config)
+	signer := types.NewZondSigner(gspec.Config.ChainID)
 
 	genDb, blocks, _ := GenerateChainWithGenesis(gspec, engine, 1, func(i int, b *BlockGen) {
 		b.SetCoinbase(common.Address{1})
@@ -2583,7 +2497,7 @@ func testEIP1559Transition(t *testing.T, scheme string) {
 		// One transaction to 0xAAAA
 		accesses := types.AccessList{types.AccessTuple{
 			Address:     aa,
-			StorageKeys: []common.Hash{{0}},
+			StorageKeys: []common.StorageKey{{0}},
 		}}
 
 		txdata := &types.DynamicFeeTx{
@@ -2694,7 +2608,7 @@ func testSetCanonical(t *testing.T, scheme string) {
 			Alloc:   GenesisAlloc{address: {Balance: funds}},
 			BaseFee: big.NewInt(params.InitialBaseFee),
 		}
-		signer = types.LatestSigner(gspec.Config)
+		signer = types.NewZondSigner(gspec.Config.ChainID)
 		engine = beacon.NewFaker()
 	)
 	// Generate and import the canonical chain
@@ -2880,7 +2794,7 @@ func testCanonicalHashMarker(t *testing.T, scheme string) {
 		if c.forkA > c.forkB {
 			for i := uint64(c.forkB) + 1; i <= uint64(c.forkA); i++ {
 				hash := chain.GetCanonicalHash(i)
-				if hash != (common.Hash{}) {
+				if hash != (common.Hash512{}) {
 					t.Fatalf("Unexpected canonical hash %d", i)
 				}
 			}
@@ -2905,7 +2819,7 @@ func TestTxIndexer(t *testing.T) {
 		nonce  = uint64(0)
 	)
 	_, blocks, receipts := GenerateChainWithGenesis(gspec, engine, 128, func(i int, gen *BlockGen) {
-		to, _ := common.NewAddressFromString("Q000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000deadbeef")
+		to := common.MustParseAddress("Q000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000deadbeef")
 		tx := types.NewTx(&types.DynamicFeeTx{
 			Nonce:     nonce,
 			To:        &to,
@@ -3157,7 +3071,7 @@ func TestEIP3651(t *testing.T) {
 		}
 	)
 
-	signer := types.LatestSigner(gspec.Config)
+	signer := types.NewZondSigner(gspec.Config.ChainID)
 
 	_, blocks, _ := GenerateChainWithGenesis(gspec, engine, 1, func(i int, b *BlockGen) {
 		b.SetCoinbase(aa)
@@ -3209,5 +3123,144 @@ func TestEIP3651(t *testing.T) {
 	expected = new(big.Int).SetUint64(block.GasUsed() * (block.Transactions()[0].GasTipCap().Uint64() + block.BaseFee().Uint64()))
 	if actual.Cmp(expected) != 0 {
 		t.Fatalf("sender balance incorrect: expected %d, got %d", expected, actual)
+	}
+}
+
+// TestTransientStorageReset ensures the transient storage is wiped correctly
+// between transactions.
+func TestTransientStorageReset(t *testing.T) {
+	var (
+		aa     = common.BytesToAddress([]byte{0xaa, 0xaa})
+		engine = beacon.NewFaker()
+		wallet = testutil.LoadAccount(t, "alice").Wallet(t)
+		funds  = new(big.Int).Mul(common.Big1, big.NewInt(params.Quanta))
+		config = *params.AllBeaconProtocolChanges
+		gspec  = &Genesis{
+			Config: &config,
+			Alloc: GenesisAlloc{
+				wallet.GetAddress(): {Balance: funds},
+				aa: {
+					Code: []byte{
+						// SSTORE 1: the transient value at 1, left over from
+						// any earlier transaction
+						byte(vm.PUSH1), 0x1,
+						byte(vm.TLOAD),
+						byte(vm.PUSH1), 0x1,
+						byte(vm.SSTORE),
+
+						// TSTORE 1:1
+						byte(vm.PUSH1), 0x1,
+						byte(vm.PUSH1), 0x1,
+						byte(vm.TSTORE),
+
+						// SSTORE 2: the transient value at 1, as just written
+						byte(vm.PUSH1), 0x1,
+						byte(vm.TLOAD),
+						byte(vm.PUSH1), 0x2,
+						byte(vm.SSTORE),
+					},
+					Nonce:   0,
+					Balance: big.NewInt(0),
+				},
+			},
+		}
+	)
+	signer := types.NewZondSigner(gspec.Config.ChainID)
+
+	// Call the contract twice in the same block.
+	_, blocks, _ := GenerateChainWithGenesis(gspec, engine, 1, func(i int, b *BlockGen) {
+		b.SetCoinbase(common.Address{1})
+		for nonce := uint64(0); nonce < 2; nonce++ {
+			tx, _ := types.SignTx(types.NewTx(&types.DynamicFeeTx{
+				ChainID:   gspec.Config.ChainID,
+				Nonce:     nonce,
+				To:        &aa,
+				Gas:       100000,
+				GasFeeCap: newShor(500),
+				GasTipCap: big.NewInt(2),
+			}), signer, wallet)
+			b.AddTx(tx)
+		}
+	})
+	chain, err := NewBlockChain(rawdb.NewMemoryDatabase(), nil, gspec, engine, vm.Config{}, nil)
+	if err != nil {
+		t.Fatalf("failed to create tester chain: %v", err)
+	}
+	defer chain.Stop()
+	if n, err := chain.InsertChain(blocks); err != nil {
+		t.Fatalf("block %d: failed to insert into chain: %v", n, err)
+	}
+	for i, receipt := range chain.GetReceiptsByHash(blocks[0].Hash()) {
+		if receipt.Status != types.ReceiptStatusSuccessful {
+			t.Fatalf("transaction %d failed", i)
+		}
+	}
+
+	state, err := chain.State()
+	if err != nil {
+		t.Fatalf("failed to load state: %v", err)
+	}
+	// The value written by TSTORE is readable within the same transaction.
+	if slot := state.GetState(aa, common.BytesToHash512([]byte{2})); slot != common.BytesToStorageValue64([]byte{1}) {
+		t.Fatalf("transient value not readable in the same transaction: have %v", slot)
+	}
+	// The second transaction must not see the first one's transient value.
+	if slot := state.GetState(aa, common.BytesToHash512([]byte{1})); slot != (common.StorageValue64{}) {
+		t.Fatalf("transient storage leaked between transactions: have %v", slot)
+	}
+}
+
+// TestSetHeadBeyondRootFinalizedBug tests the issue where the finalized block
+// is not cleared when rewinding past it using setHeadBeyondRoot.
+func TestSetHeadBeyondRootFinalizedBug(t *testing.T) {
+	// Create a clean blockchain with 100 blocks using PathScheme (PBSS).
+	// There are no block rewards, so credit a withdrawal in every block to
+	// give each block a distinct state root.
+	genesis := &Genesis{
+		BaseFee: big.NewInt(params.InitialBaseFee),
+		Config:  params.AllBeaconProtocolChanges,
+	}
+	_, blocks, _ := GenerateChainWithGenesis(genesis, beacon.NewFaker(), 100, func(i int, b *BlockGen) {
+		b.AddWithdrawal(&types.Withdrawal{Validator: uint64(i), Address: common.Address{0xee}, Amount: 1})
+	})
+	blockchain, err := NewBlockChain(rawdb.NewMemoryDatabase(), DefaultCacheConfigWithScheme(rawdb.PathScheme), genesis, beacon.NewFaker(), vm.Config{}, nil)
+	if err != nil {
+		t.Fatalf("failed to create pristine chain: %v", err)
+	}
+	defer blockchain.Stop()
+
+	if _, err := blockchain.InsertChain(blocks); err != nil {
+		t.Fatalf("failed to create pristine chain: %v", err)
+	}
+
+	//  Set the "Finalized" marker to the current Head (Block 100)
+	headBlock := blockchain.CurrentBlock()
+	if headBlock.Number.Uint64() != 100 {
+		t.Fatalf("Setup failed: expected head 100, got %d", headBlock.Number.Uint64())
+	}
+	blockchain.SetFinalized(headBlock)
+
+	// Verify setup
+	if blockchain.CurrentFinalBlock().Number.Uint64() != 100 {
+		t.Fatalf("Setup failed: Finalized block should be 100")
+	}
+	targetBlock := blockchain.GetBlockByNumber(50)
+
+	// Call setHeadBeyondRoot with:
+	// head = 100
+	// repair = true
+	if _, err := blockchain.setHeadBeyondRoot(100, 0, targetBlock.Root(), true); err != nil {
+		t.Fatalf("Failed to rewind: %v", err)
+	}
+
+	currentFinal := blockchain.CurrentFinalBlock()
+	currentHead := blockchain.CurrentBlock().Number.Uint64()
+
+	// The previous finalized block (100) is now invalid because we rewound to 50.
+	// The function should have cleared the finalized marker (set to nil).
+	if currentFinal != nil && currentFinal.Number.Uint64() > currentHead {
+		t.Errorf("Chain Head: %d , Finalized Block: %d , Finalized block was >= head block.",
+			currentHead,
+			currentFinal.Number.Uint64())
 	}
 }

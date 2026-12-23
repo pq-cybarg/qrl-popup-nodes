@@ -44,37 +44,37 @@ type Prestate struct {
 // ExecutionResult contains the execution status after running a state test, any
 // error that might have occurred and a dump of the final state if requested.
 type ExecutionResult struct {
-	StateRoot       common.Hash           `json:"stateRoot"`
-	TxRoot          common.Hash           `json:"txRoot"`
-	ReceiptRoot     common.Hash           `json:"receiptsRoot"`
+	StateRoot       common.Hash512        `json:"stateRoot"`
+	TxRoot          common.Hash512        `json:"txRoot"`
+	ReceiptRoot     common.Hash512        `json:"receiptsRoot"`
 	LogsHash        common.Hash           `json:"logsHash"`
 	Bloom           types.Bloom           `json:"logsBloom"        gencodec:"required"`
 	Receipts        types.Receipts        `json:"receipts"`
 	Rejected        []*rejectedTx         `json:"rejected,omitempty"`
 	GasUsed         math.HexOrDecimal64   `json:"gasUsed"`
 	BaseFee         *math.HexOrDecimal256 `json:"currentBaseFee,omitempty"`
-	WithdrawalsRoot *common.Hash          `json:"withdrawalsRoot,omitempty"`
+	WithdrawalsRoot *common.Hash512       `json:"withdrawalsRoot,omitempty"`
 }
 
 //go:generate go run github.com/fjl/gencodec -type stEnv -field-override stEnvMarshaling -out gen_stenv.go
 type stEnv struct {
-	Coinbase        common.Address                      `json:"currentCoinbase"   gencodec:"required"`
-	Random          *big.Int                            `json:"currentRandom"`
-	ParentBaseFee   *big.Int                            `json:"parentBaseFee,omitempty"`
-	ParentGasUsed   uint64                              `json:"parentGasUsed,omitempty"`
-	ParentGasLimit  uint64                              `json:"parentGasLimit,omitempty"`
-	GasLimit        uint64                              `json:"currentGasLimit"   gencodec:"required"`
-	Number          uint64                              `json:"currentNumber"     gencodec:"required"`
-	Timestamp       uint64                              `json:"currentTimestamp"  gencodec:"required"`
-	ParentTimestamp uint64                              `json:"parentTimestamp,omitempty"`
-	BlockHashes     map[math.HexOrDecimal64]common.Hash `json:"blockHashes,omitempty"`
-	Withdrawals     []*types.Withdrawal                 `json:"withdrawals,omitempty"`
-	BaseFee         *big.Int                            `json:"currentBaseFee,omitempty"`
+	Coinbase        common.Address                         `json:"currentCoinbase"   gencodec:"required"`
+	Random          *big.Int                               `json:"currentRandom"`
+	ParentBaseFee   *big.Int                               `json:"parentBaseFee,omitempty"`
+	ParentGasUsed   uint64                                 `json:"parentGasUsed,omitempty"`
+	ParentGasLimit  uint64                                 `json:"parentGasLimit,omitempty"`
+	GasLimit        uint64                                 `json:"currentGasLimit"   gencodec:"required"`
+	Number          uint64                                 `json:"currentNumber"     gencodec:"required"`
+	Timestamp       uint64                                 `json:"currentTimestamp"  gencodec:"required"`
+	ParentTimestamp uint64                                 `json:"parentTimestamp,omitempty"`
+	BlockHashes     map[math.HexOrDecimal64]common.Hash512 `json:"blockHashes,omitempty"`
+	Withdrawals     []*types.Withdrawal                    `json:"withdrawals,omitempty"`
+	BaseFee         *big.Int                               `json:"currentBaseFee,omitempty"`
 }
 
 type stEnvMarshaling struct {
 	Coinbase        common.Address
-	Random          *math.HexOrDecimal256
+	Random          *math.HexOrDecimal512
 	ParentBaseFee   *math.HexOrDecimal256
 	ParentGasUsed   math.HexOrDecimal64
 	ParentGasLimit  math.HexOrDecimal64
@@ -92,15 +92,15 @@ type rejectedTx struct {
 
 // Apply applies a set of transactions to a pre-state
 func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
-	txs types.Transactions, miningReward int64,
-	getTracerFn func(txIndex int, txHash common.Hash) (tracer vm.QRVMLogger, err error)) (*state.StateDB, *ExecutionResult, error) {
+	txs types.Transactions,
+	getTracerFn func(txIndex int, txHash common.Hash512) (tracer vm.QRVMLogger, err error)) (*state.StateDB, *ExecutionResult, error) {
 	// Capture errors for BLOCKHASH operation, if we haven't been supplied the
 	// required blockhashes
 	var hashError error
-	getHash := func(num uint64) common.Hash {
+	getHash := func(num uint64) common.Hash512 {
 		if pre.Env.BlockHashes == nil {
 			hashError = fmt.Errorf("getHash(%d) invoked, no blockhashes provided", num)
-			return common.Hash{}
+			return common.Hash512{}
 		}
 		h, ok := pre.Env.BlockHashes[math.HexOrDecimal64(num)]
 		if !ok {
@@ -110,9 +110,9 @@ func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
 	}
 	var (
 		statedb     = MakePreState(rawdb.NewMemoryDatabase(), pre.Pre)
-		signer      = types.MakeSigner(chainConfig)
+		signer      = types.NewZondSigner(chainConfig.ChainID)
 		gaspool     = new(core.GasPool)
-		blockHash   = common.Hash{0x13, 0x37}
+		blockHash   = common.Hash512{0x13, 0x37}
 		rejectedTxs []*rejectedTx
 		includedTxs types.Transactions
 		gasUsed     = uint64(0)
@@ -135,7 +135,7 @@ func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
 	}
 	// If random is defined, add it to the vmContext.
 	if pre.Env.Random != nil {
-		rnd := common.BigToHash(pre.Env.Random)
+		rnd := common.BigToHash512(pre.Env.Random)
 		vmContext.Random = &rnd
 	}
 
@@ -177,12 +177,11 @@ func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
 
 		// Receipt:
 		{
-			var root []byte
 			statedb.Finalise(true)
 
-			// Create a new receipt for the transaction, storing the intermediate root and
+			// Create a new receipt for the transaction, storing the status and
 			// gas used by the tx.
-			receipt := &types.Receipt{Type: tx.Type(), PostState: root, CumulativeGasUsed: gasUsed}
+			receipt := &types.Receipt{Type: tx.Type(), CumulativeGasUsed: gasUsed}
 			if msgResult.Failed() {
 				receipt.Status = types.ReceiptStatusFailed
 			} else {
@@ -190,6 +189,7 @@ func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
 			}
 			receipt.TxHash = tx.Hash()
 			receipt.GasUsed = msgResult.UsedGas
+			receipt.EffectiveGasPrice = new(big.Int).Set(msg.GasPrice)
 
 			// If the transaction created a contract, store the creation address in the receipt.
 			if msg.To == nil {
@@ -209,19 +209,6 @@ func (pre *Prestate) Apply(vmConfig vm.Config, chainConfig *params.ChainConfig,
 		txIndex++
 	}
 	statedb.IntermediateRoot(true)
-	// Add mining reward? (-1 means rewards are disabled)
-	if miningReward >= 0 {
-		// Add mining reward. The mining reward may be `0`, which only makes a difference in the cases
-		// where
-		// - the coinbase self-destructed, or
-		// - there are only 'bad' transactions, which aren't executed. In those cases,
-		//   the coinbase gets no txfee, so isn't created, and thus needs to be touched
-		var (
-			blockReward = big.NewInt(miningReward)
-			minerReward = new(big.Int).Set(blockReward)
-		)
-		statedb.AddBalance(pre.Env.Coinbase, minerReward)
-	}
 	// Apply withdrawals
 	for _, w := range pre.Env.Withdrawals {
 		// Amount is in shor, turn into planck

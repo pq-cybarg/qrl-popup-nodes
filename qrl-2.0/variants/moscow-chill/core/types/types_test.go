@@ -42,21 +42,22 @@ func BenchmarkDecodeRLP(b *testing.B) {
 
 func benchRLP(b *testing.B, encode bool) {
 	wallet := testutil.LoadAccount(b, "alice").Wallet(b)
-	to, _ := common.NewAddressFromString("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000deadbeef99aabbccddeeff001122334455667788")
+	to := common.MustParseAddress("Q0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000deadbeef99aabbccddeeff001122334455667788")
 	signer := NewZondSigner(big.NewInt(1337))
 	for _, tc := range []struct {
 		name string
 		obj  any
 	}{
 		{
-			"london-header",
+			"header",
 			&Header{
-				Number:   big.NewInt(1000),
-				GasLimit: 8_000_000,
-				GasUsed:  8_000_000,
-				Time:     555,
-				Extra:    make([]byte, 32),
-				BaseFee:  big.NewInt(10000000000),
+				Number:          big.NewInt(1000),
+				GasLimit:        8_000_000,
+				GasUsed:         8_000_000,
+				Time:            555,
+				Extra:           make([]byte, 32),
+				BaseFee:         big.NewInt(10000000000),
+				WithdrawalsHash: EmptyWithdrawalsHash,
 			},
 		},
 		{
@@ -70,6 +71,7 @@ func benchRLP(b *testing.B, encode bool) {
 		{
 			"receipt-full",
 			&Receipt{
+				Type:              DynamicFeeTxType,
 				Status:            ReceiptStatusSuccessful,
 				CumulativeGasUsed: 0x888888888,
 				Logs:              make([]*Log, 0),

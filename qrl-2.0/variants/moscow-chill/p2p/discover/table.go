@@ -138,7 +138,7 @@ func newMeteredTable(t transport, db *qnode.DB, cfg Config) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		tab.nodeAddedHook = func(b *bucket, n *node) {
 			bucketsCounter[b.index].Inc(1)
 		}
@@ -457,6 +457,26 @@ func (tab *Table) findnodeByID(target qnode.ID, nresults int, preferLive bool) *
 		return liveNodes
 	}
 	return nodes
+}
+
+// appendBucketNodes adds nodes at the given distance to the result slice.
+func (tab *Table) appendBucketNodes(dist uint, result []*qnode.Node, checkLive bool) []*qnode.Node {
+	if dist > 256 {
+		return result
+	}
+	if dist == 0 {
+		return append(result, tab.self())
+	}
+
+	tab.mutex.Lock()
+	defer tab.mutex.Unlock()
+	for _, n := range tab.bucketAtDistance(int(dist)).entries {
+		if !checkLive || n.livenessChecks >= 1 {
+			node := n.Node // avoid handing out pointer to struct field
+			result = append(result, &node)
+		}
+	}
+	return result
 }
 
 // len returns the number of nodes in the table.

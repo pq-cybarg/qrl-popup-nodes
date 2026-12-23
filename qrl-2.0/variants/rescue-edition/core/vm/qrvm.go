@@ -20,8 +20,8 @@ import (
 	"math/big"
 	"sync/atomic"
 
-	"github.com/theQRL/go-qrl/common/uint512"
 	"github.com/theQRL/go-qrl/common"
+	"github.com/theQRL/go-qrl/common/uint512"
 	"github.com/theQRL/go-qrl/core/types"
 	"github.com/theQRL/go-qrl/crypto"
 	"github.com/theQRL/go-qrl/params"
@@ -34,7 +34,7 @@ type (
 	TransferFunc func(StateDB, common.Address, common.Address, *big.Int)
 	// GetHashFunc returns the n'th block hash in the blockchain
 	// and is used by the BLOCKHASH QRVM op code.
-	GetHashFunc func(uint64) common.Hash
+	GetHashFunc func(uint64) common.Hash512
 )
 
 func (qrvm *QRVM) precompile(addr common.Address) (PrecompiledContract, bool) {
@@ -55,12 +55,12 @@ type BlockContext struct {
 	GetHash GetHashFunc
 
 	// Block information
-	Coinbase    common.Address // Provides information for COINBASE
-	GasLimit    uint64         // Provides information for GASLIMIT
-	BlockNumber *big.Int       // Provides information for NUMBER
-	Time        uint64         // Provides information for TIME
-	BaseFee     *big.Int       // Provides information for BASEFEE
-	Random      *common.Hash   // Provides information for PREVRANDAO
+	Coinbase    common.Address  // Provides information for COINBASE
+	GasLimit    uint64          // Provides information for GASLIMIT
+	BlockNumber *big.Int        // Provides information for NUMBER
+	Time        uint64          // Provides information for TIME
+	BaseFee     *big.Int        // Provides information for BASEFEE
+	Random      *common.Hash512 // Provides information for PREVRANDAO
 }
 
 // TxContext provides the QRVM with information about a transaction.
@@ -91,8 +91,6 @@ type QRVM struct {
 
 	// chainConfig contains information about the current chain
 	chainConfig *params.ChainConfig
-	// chain rules contains the chain rules for the current epoch
-	chainRules params.Rules
 	// virtual machine configuration options used to initialise the
 	// qrvm.
 	Config Config
@@ -116,7 +114,6 @@ func NewQRVM(blockCtx BlockContext, txCtx TxContext, statedb StateDB, chainConfi
 		StateDB:     statedb,
 		Config:      config,
 		chainConfig: chainConfig,
-		chainRules:  chainConfig.Rules(blockCtx.BlockNumber, blockCtx.Time),
 	}
 	qrvm.interpreter = NewQRVMInterpreter(qrvm)
 	return qrvm
@@ -148,9 +145,6 @@ func (qrvm *QRVM) Interpreter() *QRVMInterpreter {
 // SetBlockContext updates the block context of the QRVM.
 func (qrvm *QRVM) SetBlockContext(blockCtx BlockContext) {
 	qrvm.Context = blockCtx
-	num := blockCtx.BlockNumber
-	timestamp := blockCtx.Time
-	qrvm.chainRules = qrvm.chainConfig.Rules(num, timestamp)
 }
 
 // Call executes the contract associated with the addr with the given input as
@@ -223,8 +217,8 @@ func (qrvm *QRVM) Call(caller ContractRef, addr common.Address, input []byte, ga
 		}
 	}
 	// When an error was returned by the QRVM or when setting the creation code
-	// above we revert to the snapshot and consume any gas remaining. Additionally
-	// when we're in homestead this also counts for code storage gas errors.
+	// above we revert to the snapshot and consume any gas remaining. This also
+	// counts for code storage gas errors.
 	if err != nil {
 		qrvm.StateDB.RevertToSnapshot(snapshot)
 		if err != ErrExecutionReverted {
@@ -290,17 +284,11 @@ func (qrvm *QRVM) StaticCall(caller ContractRef, addr common.Address, input []by
 	if qrvm.depth > int(params.CallCreateDepth) {
 		return nil, gas, ErrDepth
 	}
-	// We take a snapshot here. This is a bit counter-intuitive, and could probably be skipped.
-	// However, even a staticcall is considered a 'touch'. On mainnet, static calls were introduced
-	// after all empty accounts were deleted, so this is not required. However, if we omit this,
-	// then certain tests start failing; stRevertTest/RevertPrecompiledTouchExactOOG.json.
-	// We could change this, but for now it's left for legacy reasons
+	// We take a snapshot here because even a staticcall touches the callee (see
+	// below), and a failed call must revert that touch with the rest of its state.
 	var snapshot = qrvm.StateDB.Snapshot()
 
 	// We do an AddBalance of zero here, just in order to trigger a touch.
-	// This doesn't matter on Mainnet, where all empties are gone at the time of Byzantium,
-	// but is the correct thing to do and matters on other networks, in tests, and potential
-	// future scenarios
 	qrvm.StateDB.AddBalance(addr, big0)
 
 	// Invoke tracer hooks that signal entering/exiting a call frame
@@ -323,8 +311,8 @@ func (qrvm *QRVM) StaticCall(caller ContractRef, addr common.Address, input []by
 		contract := NewContract(caller, AccountRef(addrCopy), new(big.Int), gas)
 		contract.SetCallCode(&addrCopy, qrvm.StateDB.GetCodeHash(addrCopy), qrvm.StateDB.GetCode(addrCopy))
 		// When an error was returned by the QRVM or when setting the creation code
-		// above we revert to the snapshot and consume any gas remaining. Additionally
-		// when we're in Homestead this also counts for code storage gas errors.
+		// above we revert to the snapshot and consume any gas remaining. This also
+		// counts for code storage gas errors.
 		ret, err = qrvm.interpreter.Run(contract, input, true)
 		gas = contract.Gas
 	}
@@ -339,12 +327,12 @@ func (qrvm *QRVM) StaticCall(caller ContractRef, addr common.Address, input []by
 
 type codeAndHash struct {
 	code []byte
-	hash common.Hash
+	hash common.Hash512
 }
 
-func (c *codeAndHash) Hash() common.Hash {
-	if c.hash == (common.Hash{}) {
-		c.hash = crypto.Keccak256Hash(c.code)
+func (c *codeAndHash) Hash() common.Hash512 {
+	if c.hash == (common.Hash512{}) {
+		c.hash = crypto.Keccak512Hash(c.code)
 	}
 	return c.hash
 }
@@ -369,7 +357,7 @@ func (qrvm *QRVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint6
 	qrvm.StateDB.AddAddressToAccessList(address)
 	// Ensure there's no existing contract already at the designated address
 	contractHash := qrvm.StateDB.GetCodeHash(address)
-	if qrvm.StateDB.GetNonce(address) != 0 || (contractHash != (common.Hash{}) && contractHash != types.EmptyCodeHash) {
+	if qrvm.StateDB.GetNonce(address) != 0 || (contractHash != (common.Hash512{}) && contractHash != types.EmptyCodeHash) {
 		return nil, common.Address{}, 0, ErrContractAddressCollision
 	}
 	// Create a new account on the state
@@ -398,7 +386,7 @@ func (qrvm *QRVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint6
 		err = ErrMaxCodeSizeExceeded
 	}
 
-	// Reject code starting with 0xEF if EIP-3541 is enabled.
+	// Reject code starting with 0xEF (EIP-3541).
 	if err == nil && len(ret) >= 1 && ret[0] == 0xEF {
 		err = ErrInvalidCode
 	}
@@ -417,9 +405,8 @@ func (qrvm *QRVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint6
 	}
 
 	// When an error was returned by the QRVM or when setting the creation code
-	// above we revert to the snapshot and consume any gas remaining. Additionally
-	// when we're in homestead this also counts for code storage gas errors.
-	if err != nil && (err != ErrCodeStoreOutOfGas) {
+	// above we revert to the snapshot and consume any gas remaining.
+	if err != nil {
 		qrvm.StateDB.RevertToSnapshot(snapshot)
 		if err != ErrExecutionReverted {
 			contract.UseGas(contract.Gas)
@@ -448,7 +435,7 @@ func (qrvm *QRVM) Create(caller ContractRef, code []byte, gas uint64, value *big
 // instead of the usual sender-and-nonce-hash as the address where the contract is initialized at.
 func (qrvm *QRVM) Create2(caller ContractRef, code []byte, gas uint64, endowment *big.Int, salt *uint512.Int) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 	codeAndHash := &codeAndHash{code: code}
-	contractAddr = crypto.CreateAddress2(caller.Address(), salt.Bytes64(), codeAndHash.Hash().Bytes())
+	contractAddr = crypto.CreateAddress2(caller.Address(), salt.Bytes64(), codeAndHash.Hash())
 	return qrvm.create(caller, codeAndHash, gas, endowment, contractAddr, CREATE2)
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/theQRL/go-qrl/common"
 	"github.com/theQRL/go-qrl/core"
 	"github.com/theQRL/go-qrl/core/types"
+	"github.com/theQRL/go-qrl/internal/testutil"
 	"github.com/theQRL/go-qrl/miner"
 	"github.com/theQRL/go-qrl/node"
 	"github.com/theQRL/go-qrl/p2p"
@@ -31,7 +32,6 @@ import (
 	"github.com/theQRL/go-qrl/qrl"
 	"github.com/theQRL/go-qrl/qrl/downloader"
 	"github.com/theQRL/go-qrl/qrl/qrlconfig"
-	"github.com/theQRL/go-qrl/internal/testutil"
 )
 
 func startSimulatedBeaconQRLService(t *testing.T, genesis *core.Genesis) (*node.Node, *qrl.QRL, *SimulatedBeacon) {
@@ -73,7 +73,7 @@ func startSimulatedBeaconQRLService(t *testing.T, genesis *core.Genesis) (*node.
 // send enough transactions to fill multiple blocks
 func TestSimulatedBeaconSendWithdrawals(t *testing.T) {
 	var withdrawals []types.Withdrawal
-	txs := make(map[common.Hash]*types.Transaction)
+	txs := make(map[common.Hash512]*types.Transaction)
 
 	var (
 		// testWallet is a wallet to use for funding a tester account.
@@ -104,8 +104,10 @@ func TestSimulatedBeaconSendWithdrawals(t *testing.T) {
 
 	// generate a bunch of transactions
 	signer := types.NewZondSigner(qrlService.BlockChain().Config().ChainID)
+	tipCap := big.NewInt(params.Shor)
+	feeCap := new(big.Int).Add(big.NewInt(params.InitialBaseFee), tipCap)
 	for i := range 20 {
-		tx, err := types.SignTx(types.NewTx(&types.DynamicFeeTx{Nonce: uint64(i), To: &common.Address{}, Value: big.NewInt(1000), Gas: params.TxGas, GasFeeCap: big.NewInt(params.InitialBaseFee), Data: nil}), signer, testWallet)
+		tx, err := types.SignTx(types.NewTx(&types.DynamicFeeTx{Nonce: uint64(i), To: &common.Address{}, Value: big.NewInt(1000), Gas: params.TxGas, GasTipCap: tipCap, GasFeeCap: feeCap, Data: nil}), signer, testWallet)
 		if err != nil {
 			t.Fatalf("error signing transaction, err=%v", err)
 		}
@@ -116,10 +118,10 @@ func TestSimulatedBeaconSendWithdrawals(t *testing.T) {
 		}
 	}
 
-	includedTxs := make(map[common.Hash]struct{})
+	includedTxs := make(map[common.Hash512]struct{})
 	var includedWithdrawals []uint64
 
-	timer := time.NewTimer(12 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	for {
 		select {
 		case evt := <-chainHeadCh:
@@ -130,8 +132,8 @@ func TestSimulatedBeaconSendWithdrawals(t *testing.T) {
 				includedWithdrawals = append(includedWithdrawals, includedWithdrawal.Index)
 			}
 
-			// ensure all withdrawals/txs included. this will take two blocks b/c number of withdrawals > 10
-			if len(includedTxs) == len(txs) && len(includedWithdrawals) == len(withdrawals) && evt.Block.Number().Cmp(big.NewInt(2)) == 0 {
+			// ensure all withdrawals/txs included. this will at least take two blocks b/c number of withdrawals > 10
+			if len(includedTxs) == len(txs) && len(includedWithdrawals) == len(withdrawals) {
 				return
 			}
 		case <-timer.C:

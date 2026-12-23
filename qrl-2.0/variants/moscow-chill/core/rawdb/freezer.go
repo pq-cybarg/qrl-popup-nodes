@@ -59,7 +59,7 @@ const freezerTableSize = 2 * 1000 * 1000 * 1000
 //
 //   - The append-only nature ensures that disk writes are minimized.
 //   - The memory mapping ensures we can max out system memory for caching without
-//     reserving it for go-ethereum. This would also reduce the memory requirements
+//     reserving it for go-qrl. This would also reduce the memory requirements
 //     of Gqrl, and thus also GC overhead.
 type Freezer struct {
 	frozen atomic.Uint64 // Number of blocks already frozen
@@ -108,7 +108,11 @@ func NewFreezer(datadir string, namespace string, readonly bool, maxTableSize ui
 	// Leveldb uses LOCK as the filelock filename. To prevent the
 	// name collision, we use FLOCK as the lock name.
 	lock := flock.New(flockFile)
-	if locked, err := lock.TryLock(); err != nil {
+	tryLock := lock.TryLock
+	if readonly {
+		tryLock = lock.TryRLock
+	}
+	if locked, err := tryLock(); err != nil {
 		return nil, err
 	} else if !locked {
 		return nil, errors.New("locking failed")
@@ -319,6 +323,9 @@ func (f *Freezer) TruncateTail(tail uint64) (uint64, error) {
 
 // Sync flushes all data tables to disk.
 func (f *Freezer) Sync() error {
+	f.writeLock.RLock()
+	defer f.writeLock.RUnlock()
+
 	var errs []error
 	for _, table := range f.tables {
 		if err := table.Sync(); err != nil {

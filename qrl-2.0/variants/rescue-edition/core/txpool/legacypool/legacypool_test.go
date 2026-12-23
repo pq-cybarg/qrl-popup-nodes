@@ -20,6 +20,7 @@ import (
 	crand "crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"math/rand"
 	"os"
@@ -45,17 +46,11 @@ var (
 	// testTxPoolConfig is a transaction pool configuration without stateful disk
 	// sideeffects used during testing.
 	testTxPoolConfig Config
-
-	// eip1559Config is a chain config with EIP-1559 enabled at block 0.
-	eip1559Config *params.ChainConfig
 )
 
 func init() {
 	testTxPoolConfig = DefaultConfig
 	testTxPoolConfig.Journal = ""
-
-	cpy := *params.TestChainConfig
-	eip1559Config = &cpy
 }
 
 type testBlockChain struct {
@@ -82,11 +77,11 @@ func (bc *testBlockChain) CurrentBlock() *types.Header {
 	}
 }
 
-func (bc *testBlockChain) GetBlock(hash common.Hash, number uint64) *types.Block {
+func (bc *testBlockChain) GetBlock(hash common.Hash512, number uint64) *types.Block {
 	return types.NewBlock(bc.CurrentBlock(), nil, nil, trie.NewStackTrie(nil))
 }
 
-func (bc *testBlockChain) StateAt(common.Hash) (*state.StateDB, error) {
+func (bc *testBlockChain) StateAt(common.Hash512) (*state.StateDB, error) {
 	return bc.statedb, nil
 }
 
@@ -99,7 +94,7 @@ func transaction(nonce uint64, gaslimit uint64, wallet wallet.Wallet) *types.Tra
 }
 
 func dynamicFeeTx(nonce uint64, gaslimit uint64, gasFee *big.Int, tip *big.Int, wallet wallet.Wallet) *types.Transaction {
-	tx, _ := types.SignNewTx(wallet, types.LatestSignerForChainID(params.TestChainConfig.ChainID), &types.DynamicFeeTx{
+	tx, _ := types.SignNewTx(wallet, types.NewZondSigner(params.TestChainConfig.ChainID), &types.DynamicFeeTx{
 		ChainID:    params.TestChainConfig.ChainID,
 		Nonce:      nonce,
 		GasTipCap:  tip,
@@ -307,6 +302,48 @@ func TestStateChangeDuringReset(t *testing.T) {
 	}
 }
 
+func TestReorgResetWithDirtyAccount(t *testing.T) {
+	t.Parallel()
+
+	pool, key := setupPool()
+	defer pool.Close()
+
+	addr := key.GetAddress()
+	testAddBalance(pool, addr, big.NewInt(1000000000000000))
+	testSetNonce(pool, addr, 1)
+	<-pool.requestReset(nil, nil)
+
+	// Add two executable transactions to establish a pending nonce ahead of state.
+	for _, tx := range []*types.Transaction{transaction(1, 100000, key), transaction(2, 100000, key)} {
+		if err := pool.addRemoteSync(tx); err != nil {
+			t.Fatalf("failed to add transaction %d: %v", tx.Nonce(), err)
+		}
+	}
+	// Admit the next transaction without scheduling its promotion, reproducing the
+	// state passed to runReorg when a reset and dirty-account request are coalesced.
+	tx := transaction(3, 100000, key)
+	pool.mu.Lock()
+	errs, dirty := pool.addTxsLocked([]*types.Transaction{tx}, false)
+	pool.mu.Unlock()
+	if errs[0] != nil {
+		t.Fatalf("failed to add transaction %d: %v", tx.Nonce(), errs[0])
+	}
+
+	// The new chain head includes transaction 1. Transaction 2 remains pending,
+	// so transaction 3 must be promoted by the combined reorg run.
+	testSetNonce(pool, addr, 2)
+	done := make(chan struct{})
+	pool.runReorg(done, &txpoolResetRequest{}, dirty, make(map[common.Address]*sortedMap))
+	<-done
+
+	if pending, queued := pool.Stats(); pending != 2 || queued != 0 {
+		t.Fatalf("transaction stranded after reorg: pending %d, queued %d", pending, queued)
+	}
+	if err := validatePoolInternals(pool); err != nil {
+		t.Fatalf("pool internals mismatch: %v", err)
+	}
+}
+
 func TestRejectNonEmptyExtraParams(t *testing.T) {
 	t.Parallel()
 
@@ -317,7 +354,7 @@ func TestRejectNonEmptyExtraParams(t *testing.T) {
 	testAddBalance(pool, addr, big.NewInt(1000000))
 
 	tx := dynamicFeeTx(0, 100000, big.NewInt(1), big.NewInt(1), wallet)
-	signer := types.LatestSignerForChainID(params.TestChainConfig.ChainID)
+	signer := types.NewZondSigner(params.TestChainConfig.ChainID)
 	tampered, err := tx.WithAuthValues(signer, tx.RawSignatureValue(), tx.RawPublicKeyValue(), tx.Descriptor(), []byte{0x01})
 	if err != nil {
 		t.Fatalf("re-wrap with extra params: %v", err)
@@ -379,6 +416,37 @@ func TestInvalidTransactions(t *testing.T) {
 	}
 	if err := pool.addLocal(tx); err != nil {
 		t.Error("expected", nil, "got", err)
+	}
+}
+
+// Tests that a transaction with the maximum nonce is rejected by the pool: it
+// could never be included in a block (EIP-2681), so it would never leave the
+// queue. The highest usable nonce is still accepted.
+func TestMaxNonceTransaction(t *testing.T) {
+	t.Parallel()
+
+	pool, key := setupPool()
+	defer pool.Close()
+
+	tx := transaction(math.MaxUint64, 100000, key)
+	from, _ := deriveSender(tx)
+	testAddBalance(pool, from, big.NewInt(0xffffffffffffff))
+
+	if err, want := pool.addRemoteSync(tx), core.ErrNonceMax; !errors.Is(err, want) {
+		t.Errorf("want %v have %v", want, err)
+	}
+	if err, want := pool.addLocal(tx), core.ErrNonceMax; !errors.Is(err, want) {
+		t.Errorf("want %v have %v", want, err)
+	}
+	if pending, queued := pool.Stats(); pending != 0 || queued != 0 {
+		t.Errorf("pool not empty: pending %d, queued %d", pending, queued)
+	}
+
+	if err := pool.addRemoteSync(transaction(math.MaxUint64-1, 100000, key)); err != nil {
+		t.Error("expected", nil, "got", err)
+	}
+	if pending, queued := pool.Stats(); pending != 0 || queued != 1 {
+		t.Errorf("pool content mismatch: pending %d, queued %d, want 0 and 1", pending, queued)
 	}
 }
 
@@ -463,7 +531,7 @@ func TestNegativeValue(t *testing.T) {
 func TestTipAboveFeeCap(t *testing.T) {
 	t.Parallel()
 
-	pool, key := setupPoolWithConfig(eip1559Config)
+	pool, key := setupPool()
 	defer pool.Close()
 
 	tx := dynamicFeeTx(0, 100, big.NewInt(1), big.NewInt(2), key)
@@ -476,7 +544,7 @@ func TestTipAboveFeeCap(t *testing.T) {
 func TestVeryHighValues(t *testing.T) {
 	t.Parallel()
 
-	pool, key := setupPoolWithConfig(eip1559Config)
+	pool, key := setupPool()
 	defer pool.Close()
 
 	veryBigNumber := big.NewInt(1)
@@ -1400,7 +1468,7 @@ func TestMinGasPriceEnforced(t *testing.T) {
 
 	// Create the pool to test the pricing enforcement with
 	statedb, _ := state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-	blockchain := newTestBlockChain(eip1559Config, 10000000, statedb, new(event.Feed))
+	blockchain := newTestBlockChain(params.TestChainConfig, 10000000, statedb, new(event.Feed))
 
 	txPoolConfig := DefaultConfig
 	txPoolConfig.NoLocals = true
@@ -1448,7 +1516,7 @@ func TestRepricingDynamicFee(t *testing.T) {
 	t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	pool, _ := setupPoolWithConfig(eip1559Config)
+	pool, _ := setupPool()
 	defer pool.Close()
 
 	// Keep track of transaction events to ensure all executables get announced
@@ -1573,7 +1641,7 @@ func TestRepricingKeepsLocals(t *testing.T) {
 
 	// Create the pool to test the pricing enforcement with
 	statedb, _ := state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-	blockchain := newTestBlockChain(eip1559Config, 1000000, statedb, new(event.Feed))
+	blockchain := newTestBlockChain(params.TestChainConfig, 1000000, statedb, new(event.Feed))
 
 	pool := New(testTxPoolConfig, blockchain)
 	pool.Init(new(big.Int).SetUint64(testTxPoolConfig.PriceLimit), blockchain.CurrentBlock(), makeAddressReserver())
@@ -1702,7 +1770,7 @@ func TestStableUnderpricing(t *testing.T) {
 func TestUnderpricingDynamicFee(t *testing.T) {
 	t.Parallel()
 
-	pool, _ := setupPoolWithConfig(eip1559Config)
+	pool, _ := setupPool()
 	defer pool.Close()
 
 	pool.config.GlobalSlots = 2
@@ -1809,7 +1877,7 @@ func TestUnderpricingDynamicFee(t *testing.T) {
 func TestDualHeapEviction(t *testing.T) {
 	t.Parallel()
 
-	pool, _ := setupPoolWithConfig(eip1559Config)
+	pool, _ := setupPool()
 	defer pool.Close()
 
 	pool.config.GlobalSlots = 10
@@ -1933,7 +2001,7 @@ func TestReplacementDynamicFee(t *testing.T) {
 	t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	pool, key := setupPoolWithConfig(eip1559Config)
+	pool, key := setupPool()
 	defer pool.Close()
 	testAddBalance(pool, key.GetAddress(), big.NewInt(1000000000))
 
@@ -2193,11 +2261,11 @@ func TestStatusCheck(t *testing.T) {
 		t.Fatalf("pool internal state corrupted: %v", err)
 	}
 	// Retrieve the status of each transaction and validate them
-	hashes := make([]common.Hash, len(txs))
+	hashes := make([]common.Hash512, len(txs))
 	for i, tx := range txs {
 		hashes[i] = tx.Hash()
 	}
-	hashes = append(hashes, common.Hash{})
+	hashes = append(hashes, common.Hash512{})
 	expect := []txpool.TxStatus{txpool.TxStatusPending, txpool.TxStatusPending, txpool.TxStatusQueued, txpool.TxStatusQueued, txpool.TxStatusUnknown}
 
 	for i := 0; i < len(hashes); i++ {

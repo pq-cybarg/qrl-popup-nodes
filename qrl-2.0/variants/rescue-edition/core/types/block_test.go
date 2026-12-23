@@ -39,7 +39,7 @@ import (
 // blob is no longer valid, but canonicality of the encoding still is.
 func TestBlockEncoding(t *testing.T) {
 	roundTripBlockEncoding(t, func(signer Signer, w wallet.Wallet) *Transaction {
-		to, _ := common.NewAddressFromString("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
+		to := common.MustParseAddress("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
 		tx, err := SignNewTx(w, signer, &DynamicFeeTx{
 			ChainID:   signer.ChainID(),
 			Nonce:     9,
@@ -61,7 +61,7 @@ func TestBlockEncoding(t *testing.T) {
 // to exercise the EIP-1559 encoding path.
 func TestEIP1559BlockEncoding(t *testing.T) {
 	roundTripBlockEncoding(t, func(signer Signer, w wallet.Wallet) *Transaction {
-		to, _ := common.NewAddressFromString("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
+		to := common.MustParseAddress("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
 		tx, err := SignNewTx(w, signer, &DynamicFeeTx{
 			ChainID:   signer.ChainID(),
 			Nonce:     18,
@@ -73,7 +73,7 @@ func TestEIP1559BlockEncoding(t *testing.T) {
 			AccessList: AccessList{
 				AccessTuple{
 					Address:     to,
-					StorageKeys: []common.Hash{{}},
+					StorageKeys: []common.StorageKey{{}},
 				},
 			},
 		})
@@ -88,7 +88,7 @@ func TestEIP1559BlockEncoding(t *testing.T) {
 // — same invariants, a different transaction shape.
 func TestEIP2718BlockEncoding(t *testing.T) {
 	roundTripBlockEncoding(t, func(signer Signer, w wallet.Wallet) *Transaction {
-		to, _ := common.NewAddressFromString("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
+		to := common.MustParseAddress("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
 		tx, err := SignNewTx(w, signer, &DynamicFeeTx{
 			ChainID:   signer.ChainID(),
 			Nonce:     42,
@@ -117,9 +117,9 @@ func roundTripBlockEncoding(t *testing.T, makeTx func(Signer, wallet.Wallet) *Tr
 	tx := makeTx(signer, w)
 
 	header := &Header{
-		ParentHash:      common.Hash{},
+		ParentHash:      common.Hash512{},
 		Coinbase:        common.Address{},
-		Root:            common.HexToHash("0xe0d841b3f9f2ca592e4075480aeb7d434a94dc45270d855afe432764d83eaec9"),
+		Root:            common.HexToHash512("0xe0d841b3f9f2ca592e4075480aeb7d434a94dc45270d855afe432764d83eaec9"),
 		TxHash:          EmptyTxsHash,
 		ReceiptHash:     EmptyReceiptsHash,
 		Number:          big.NewInt(1),
@@ -128,7 +128,7 @@ func roundTripBlockEncoding(t *testing.T, makeTx func(Signer, wallet.Wallet) *Tr
 		Time:            9150,
 		Extra:           []byte{},
 		BaseFee:         big.NewInt(0),
-		WithdrawalsHash: &EmptyWithdrawalsHash,
+		WithdrawalsHash: EmptyWithdrawalsHash,
 	}
 
 	// Pass an empty Withdrawals slice (not nil) so NewBlock keeps
@@ -188,7 +188,7 @@ func makeBenchBlock() *Block {
 		w, _     = wallet.Generate(wallet.ML_DSA_87)
 		txs      = make([]*Transaction, 70)
 		receipts = make([]*Receipt, len(txs))
-		signer   = LatestSigner(params.TestChainConfig)
+		signer   = NewZondSigner(params.TestChainConfig.ChainID)
 	)
 	header := &Header{
 		Number:   math.BigPow(2, 9),
@@ -216,7 +216,6 @@ func makeBenchBlock() *Block {
 		txs[i] = signedTx
 		receipts[i] = &Receipt{
 			Type:              DynamicFeeTxType,
-			PostState:         common.CopyBytes(make([]byte, 32)),
 			CumulativeGasUsed: tx.Gas(),
 			Status:            ReceiptStatusSuccessful,
 		}
@@ -227,7 +226,7 @@ func makeBenchBlock() *Block {
 
 func TestRlpDecodeParentHash(t *testing.T) {
 	// A minimum one
-	want := common.HexToHash("0x112233445566778899001122334455667788990011223344556677889900aabb")
+	want := common.HexToHash512("0x112233445566778899001122334455667788990011223344556677889900aabb")
 	if rlpData, err := rlp.EncodeToBytes(&Header{ParentHash: want}); err != nil {
 		t.Fatal(err)
 	} else {
@@ -275,7 +274,7 @@ func TestRlpDecodeParentHash(t *testing.T) {
 			common.FromHex("0x01"),
 			common.FromHex("0x3031323334"),
 		} {
-			if have, want := HeaderParentHashFromRLP(rlpData), (common.Hash{}); have != want {
+			if have, want := HeaderParentHashFromRLP(rlpData), (common.Hash512{}); have != want {
 				t.Fatalf("invalid %d: have %x, want %x", i, have, want)
 			}
 		}
@@ -288,7 +287,7 @@ func TestMaxBlockSize(t *testing.T) {
 	gasLimit := params.MaxGasLimit
 	numTxs := gasLimit / params.TxGas
 
-	to, _ := common.NewAddressFromString("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
+	to := common.MustParseAddress("Q000000000000000000000000000000000000000000000000000000009a9070028361F7AAbeB3f2F2Dc07F82C4a98A02a99aabbccddeeff001122334455667788")
 
 	txs := make([]*Transaction, numTxs)
 	for i := uint64(0); i < numTxs; i++ {
@@ -309,7 +308,7 @@ func TestMaxBlockSize(t *testing.T) {
 	}
 
 	header := &Header{
-		ParentHash: common.Hash{},
+		ParentHash: common.Hash512{},
 		Number:     big.NewInt(1),
 		GasLimit:   gasLimit,
 		GasUsed:    numTxs * params.TxGas,
@@ -335,8 +334,9 @@ func TestMaxBlockSize(t *testing.T) {
 		t.Errorf("gas used mismatch: got %d, want %d", block.GasUsed(), 19992000)
 	}
 	// Block layout widened for 64-byte addresses (Coinbase, tx To fields,
-	// bloom topic words). Re-run the test and print if that ever changes again.
-	const expectedBlockSize = uint64(6967855)
+	// bloom topic words), the 64-byte parent hash and the 64-byte prevRandao.
+	// Re-run the test and print if that ever changes again.
+	const expectedBlockSize = uint64(6968087)
 	if blockSize != expectedBlockSize {
 		t.Errorf("block size mismatch: got %d, want %d", blockSize, expectedBlockSize)
 	}

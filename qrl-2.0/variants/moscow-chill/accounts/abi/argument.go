@@ -112,7 +112,7 @@ func (arguments Arguments) UnpackIntoMap(v map[string]any, data []byte) error {
 // Copy performs the operation go format -> provided struct.
 func (arguments Arguments) Copy(v any, values []any) error {
 	// make sure the passed value is arguments pointer
-	if reflect.Ptr != reflect.ValueOf(v).Kind() {
+	if reflect.Pointer != reflect.ValueOf(v).Kind() {
 		return fmt.Errorf("abi: Unpack(non-pointer %T)", v)
 	}
 	if len(values) == 0 {
@@ -211,6 +211,8 @@ func (arguments Arguments) UnpackValues(data []byte) ([]any, error) {
 		} else if arg.Type.T == TupleTy && !isDynamicType(arg.Type) {
 			// If we have a static tuple, like (uint256, bool, uint256), these are
 			// coded as just like uint256,bool,uint256
+			virtualArgs += getTypeSize(arg.Type)/64 - 1
+		} else if arg.Type.T == FunctionTy {
 			virtualArgs += getTypeSize(arg.Type)/64 - 1
 		}
 		retval = append(retval, marshalledValue)

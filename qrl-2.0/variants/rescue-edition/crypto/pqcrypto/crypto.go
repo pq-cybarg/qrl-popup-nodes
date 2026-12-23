@@ -18,7 +18,7 @@ const (
 	DescriptorSize         = descriptor.DescriptorSize
 
 	// DigestLength sets the signature digest exact length
-	DigestLength = 32
+	DigestLength = 64
 )
 
 var ErrBadSignature = errors.New("invalid ML-DSA-87 signature")
@@ -62,6 +62,17 @@ func MLDSA87VerifySignatureWithDefaultDescriptor(sig []byte, msg []byte, pk []by
 		return false, err
 	}
 	return MLDSA87VerifySignature(sig, msg, pk, desc.ToDescriptor())
+}
+
+// MLDSA87PublicKeyToAddress derives the account address of an ML-DSA-87 public
+// key under the default descriptor, the only descriptor accepted for ML-DSA-87
+// signatures.
+func MLDSA87PublicKeyToAddress(pk []byte) (common.Address, error) {
+	desc, err := walletmldsa87.NewMLDSA87Descriptor()
+	if err != nil {
+		return common.Address{}, err
+	}
+	return PublicKeyAndDescriptorToAddress(pk, desc.ToDescriptor())
 }
 
 func Sign(digestHash []byte, w wallet.Wallet) ([]byte, error) {

@@ -51,6 +51,52 @@ func TestCorsHandler(t *testing.T) {
 	assert.Equal(t, "", resp2.Header.Get("Access-Control-Allow-Origin"))
 }
 
+type requestScopeWriter struct {
+	*httptest.ResponseRecorder
+	onWrite func()
+}
+
+func (w *requestScopeWriter) Write(p []byte) (int, error) {
+	w.onWrite()
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestRequestLimitThroughGzipClose(t *testing.T) {
+	limiter := rpc.NewRequestLimiter(1)
+	innerReturned, checked := false, false
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, release := rpc.WithRequestScope(r.Context())
+		defer release()
+		if err := limiter.Acquire(ctx); err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(w, "response")
+		innerReturned = true
+	})
+	w := &requestScopeWriter{ResponseRecorder: httptest.NewRecorder(), onWrite: func() {
+		if !innerReturned {
+			return
+		}
+		checked = true
+		ctx, release := rpc.WithRequestScope(t.Context())
+		defer release()
+		if err := limiter.Acquire(ctx); err == nil {
+			t.Error("slot released before gzip finished writing")
+		}
+	}}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	NewHTTPHandlerStack(inner, nil, []string{"*"}, nil).ServeHTTP(w, req)
+	if !checked {
+		t.Fatal("gzip did not write buffered output after the handler returned")
+	}
+	ctx, release := rpc.WithRequestScope(t.Context())
+	defer release()
+	if err := limiter.Acquire(ctx); err != nil {
+		t.Fatalf("slot leaked after gzip close: %v", err)
+	}
+}
+
 // TestVhosts makes sure vhosts are properly handled on the http server.
 func TestVhosts(t *testing.T) {
 	srv := createAndStartServer(t, &httpConfig{Vhosts: []string{"test"}}, false, &wsConfig{}, nil)
@@ -59,6 +105,9 @@ func TestVhosts(t *testing.T) {
 
 	resp := rpcRequest(t, url, testMethod, "host", "test")
 	assert.Equal(t, resp.StatusCode, http.StatusOK)
+
+	respUpper := rpcRequest(t, url, testMethod, "host", "TeSt:1234")
+	assert.Equal(t, respUpper.StatusCode, http.StatusOK)
 
 	resp2 := rpcRequest(t, url, testMethod, "host", "bad")
 	assert.Equal(t, resp2.StatusCode, http.StatusForbidden)
@@ -368,6 +417,9 @@ func TestJWT(t *testing.T) {
 				"bar": "baz",
 			}))
 		},
+		func() string {
+			return fmt.Sprintf("bearer %v", issueToken(secret, nil, testClaim{"iat": time.Now().Unix()}))
+		},
 	}
 	for i, tokenFn := range expOk {
 		token := tokenFn()
@@ -417,9 +469,6 @@ func TestJWT(t *testing.T) {
 		},
 		func() string {
 			return fmt.Sprintf("Bearer  %v", issueToken(secret, nil, testClaim{"iat": time.Now().Unix()}))
-		},
-		func() string {
-			return fmt.Sprintf("bearer %v", issueToken(secret, nil, testClaim{"iat": time.Now().Unix()}))
 		},
 		func() string {
 			return fmt.Sprintf("Bearer: %v", issueToken(secret, nil, testClaim{"iat": time.Now().Unix()}))

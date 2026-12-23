@@ -290,6 +290,9 @@ func (h *handler) handleNonBatchCall(cp *callProc, msg *jsonrpcMessage) {
 		timer = time.AfterFunc(timeout, func() {
 			cancel()
 			responded.Do(func() {
+				if msg.isNotification() {
+					return
+				}
 				resp := msg.errorResponse(&internalServerError{errcodeTimeout, errMsgTimeout})
 				h.conn.writeJSON(cp.ctx, resp, true)
 			})
@@ -385,6 +388,8 @@ func (h *handler) startCallProc(fn func(*callProc)) {
 	h.callWG.Go(func() {
 		ctx, cancel := context.WithCancel(h.rootCtx)
 		defer cancel()
+		ctx, release := WithRequestScope(ctx)
+		defer release()
 		fn(&callProc{ctx: ctx})
 	})
 }
@@ -610,8 +615,11 @@ type limitedBuffer struct {
 }
 
 func (buf *limitedBuffer) Write(data []byte) (int, error) {
-	avail := max(buf.limit, len(buf.output))
-	if len(data) < avail {
+	avail := buf.limit - len(buf.output)
+	if avail <= 0 {
+		return 0, errTruncatedOutput
+	}
+	if len(data) <= avail {
 		buf.output = append(buf.output, data...)
 		return len(data), nil
 	}

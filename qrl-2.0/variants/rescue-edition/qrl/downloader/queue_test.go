@@ -17,6 +17,7 @@
 package downloader
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -36,15 +37,14 @@ import (
 )
 
 // makeChain creates a chain of n blocks starting at and including parent.
-// the returned hash chain is ordered head->parent. In addition, every 3rd block
-// contains a transaction and every 5th an uncle to allow testing correct block
-// reassembly.
+// the returned hash chain is ordered head->parent. In addition, every 2nd block
+// contains a transaction to allow testing correct block reassembly.
 func makeChain(n int, seed byte, parent *types.Block, empty bool) ([]*types.Block, []types.Receipts) {
 	blocks, receipts := core.GenerateChain(params.TestChainConfig, parent, beacon.NewFaker(), testDB, n, func(i int, block *core.BlockGen) {
 		block.SetCoinbase(common.Address{seed})
 		// Add one tx to every secondblock
 		if !empty && i%2 == 0 {
-			signer := types.MakeSigner(params.TestChainConfig)
+			signer := types.NewZondSigner(params.TestChainConfig.ChainID)
 			tx, err := types.SignTx(types.NewTx(&types.DynamicFeeTx{Nonce: block.TxNonce(testAddress), To: &common.Address{seed}, Value: big.NewInt(1000), Gas: params.TxGas, GasFeeCap: big.NewInt(params.InitialBaseFee), Data: nil}), signer, testWallet)
 			if err != nil {
 				panic(err)
@@ -88,7 +88,7 @@ func (chain *chainData) Len() int {
 func dummyPeer(id string) *peerConnection {
 	p := &peerConnection{
 		id:      id,
-		lacking: make(map[common.Hash]struct{}),
+		lacking: make(map[common.Hash512]struct{}),
 	}
 	return p
 }
@@ -108,7 +108,7 @@ func TestBasics(t *testing.T) {
 
 	// Schedule a batch of headers
 	headers := chain.headers()
-	hashes := make([]common.Hash, len(headers))
+	hashes := make([]common.Hash512, len(headers))
 	for i, header := range headers {
 		hashes[i] = header.Hash()
 	}
@@ -202,7 +202,7 @@ func TestEmptyBlocks(t *testing.T) {
 
 	// Schedule a batch of headers
 	headers := emptyChain.headers()
-	hashes := make([]common.Hash, len(headers))
+	hashes := make([]common.Hash512, len(headers))
 	for i, header := range headers {
 		hashes[i] = header.Hash()
 	}
@@ -261,6 +261,74 @@ func TestEmptyBlocks(t *testing.T) {
 	}
 }
 
+// TestDeliverStaleSlot tests that a delivery which finds one of its result
+// slots stale still pairs the remaining items with the headers they were
+// validated against.
+func TestDeliverStaleSlot(t *testing.T) {
+	q := newQueue(10, 10)
+	q.Prepare(1, FullSync)
+
+	// Schedule a batch of headers
+	headers := chain.headers()
+	hashes := make([]common.Hash512, len(headers))
+	for i, header := range headers {
+		hashes[i] = header.Hash()
+	}
+	q.Schedule(headers, hashes, 1)
+
+	peer := dummyPeer("peer-1")
+	fetchReq, _, _ := q.ReserveBodies(peer, 50)
+	if fetchReq == nil || len(fetchReq.Headers) < 3 {
+		t.Fatal("expected a body request for at least 3 headers")
+	}
+	// Complete the first requested block behind the request's back and drain
+	// it, so that its slot is stale by the time the bodies arrive
+	first := fetchReq.Headers[0].Number.Uint64()
+	res, _, err := q.resultCache.GetDeliverySlot(first)
+	if err != nil || res == nil {
+		t.Fatalf("no result slot for block %d: %v", first, err)
+	}
+	res.SetBodyDone()
+	if len(q.Results(false)) == 0 {
+		t.Fatal("expected the completed block to be drained")
+	}
+	if _, stale, _ := q.resultCache.GetDeliverySlot(first); !stale {
+		t.Fatalf("result slot for block %d should be stale", first)
+	}
+	// Deliver the bodies of all the requested blocks, each one being different
+	var (
+		hasher           = trie.NewStackTrie(nil)
+		txLists          = make([][]*types.Transaction, len(fetchReq.Headers))
+		txHashes         = make([]common.Hash512, len(fetchReq.Headers))
+		withdrawalLists  = make([][]*types.Withdrawal, len(fetchReq.Headers))
+		withdrawalHashes = make([]common.Hash512, len(fetchReq.Headers))
+	)
+	for i, header := range fetchReq.Headers {
+		block := chain.blocks[header.Number.Uint64()-1]
+		txLists[i] = block.Transactions()
+		txHashes[i] = types.DeriveSha(block.Transactions(), hasher)
+		withdrawalLists[i] = make([]*types.Withdrawal, 0)
+		withdrawalHashes[i] = types.DeriveSha(types.Withdrawals(withdrawalLists[i]), hasher)
+	}
+	accepted, err := q.DeliverBodies(peer.id, txLists, txHashes, withdrawalLists, withdrawalHashes)
+	if !errors.Is(err, errStaleDelivery) {
+		t.Fatalf("wrong delivery error, got %v, exp %v", err, errStaleDelivery)
+	}
+	if exp := len(fetchReq.Headers) - 1; accepted != exp {
+		t.Fatalf("wrong accepted count, got %d, exp %d", accepted, exp)
+	}
+	// Every remaining block must have received its own transactions
+	for _, header := range fetchReq.Headers[1:] {
+		res, stale, err := q.resultCache.GetDeliverySlot(header.Number.Uint64())
+		if err != nil || stale || res == nil {
+			t.Fatalf("no result slot for block %d: stale %v, err %v", header.Number, stale, err)
+		}
+		if got := types.DeriveSha(res.Transactions, hasher); got != header.TxHash {
+			t.Errorf("block %d: wrong transactions, got root %x, exp %x", header.Number, got, header.TxHash)
+		}
+	}
+}
+
 // XTestDelivery does some more extensive testing of events that happen,
 // blocks that become known and peers that make reservations and deliveries.
 // disabled since it's not really a unit-test, but can be executed to test
@@ -284,7 +352,7 @@ func XTestDelivery(t *testing.T) {
 		for {
 			//fmt.Printf("getting headers from %d\n", c)
 			headers := world.headers(c)
-			hashes := make([]common.Hash, len(headers))
+			hashes := make([]common.Hash512, len(headers))
 			for i, header := range headers {
 				hashes[i] = header.Hash()
 			}
@@ -321,7 +389,7 @@ func XTestDelivery(t *testing.T) {
 					txset = append(txset, world.getTransactions(hdr.Number.Uint64()))
 				}
 				var (
-					txsHashes = make([]common.Hash, len(txset))
+					txsHashes = make([]common.Hash512, len(txset))
 				)
 				hasher := trie.NewStackTrie(nil)
 				for i, txs := range txset {
@@ -350,7 +418,7 @@ func XTestDelivery(t *testing.T) {
 					rcs = append(rcs, world.getReceipts(hdr.Number.Uint64()))
 				}
 				hasher := trie.NewStackTrie(nil)
-				hashes := make([]common.Hash, len(rcs))
+				hashes := make([]common.Hash512, len(rcs))
 				for i, receipt := range rcs {
 					hashes[i] = types.DeriveSha(types.Receipts(receipt), hasher)
 				}

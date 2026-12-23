@@ -40,6 +40,92 @@ func TestBytesConversion(t *testing.T) {
 	}
 }
 
+func TestLogTopicAlignmentHelpers(t *testing.T) {
+	input := []byte{1, 2, 3}
+
+	rightAligned := BytesToRightAlignedLogTopic(input)
+	var wantRight LogTopic
+	copy(wantRight[LogTopicLength-len(input):], input)
+	if rightAligned != wantRight {
+		t.Fatalf("right-aligned topic mismatch: have %x want %x", rightAligned, wantRight)
+	}
+
+	leftAligned := BytesToLeftAlignedLogTopic(input)
+	var wantLeft LogTopic
+	copy(wantLeft[:], input)
+	if leftAligned != wantLeft {
+		t.Fatalf("left-aligned topic mismatch: have %x want %x", leftAligned, wantLeft)
+	}
+
+	var hash Hash
+	for i := range hash {
+		hash[i] = byte(i + 1)
+	}
+	topic := HashToLogTopic(hash)
+
+	// The hash occupies the high 32 bytes; the low 32 bytes are zero padding.
+	for i := 0; i < HashLength; i++ {
+		if topic[i] != hash[i] {
+			t.Fatalf("byte %d: expected %x got %x", i, hash[i], topic[i])
+		}
+	}
+	for i := HashLength; i < LogTopicLength; i++ {
+		if topic[i] != 0 {
+			t.Fatalf("byte %d: expected zero padding, got %x", i, topic[i])
+		}
+	}
+
+	var addr Address
+	for i := range addr {
+		addr[i] = byte(i + 1)
+	}
+	if got := AddressToLogTopic(addr); !bytes.Equal(got.Bytes(), addr.Bytes()) {
+		t.Fatalf("address topic mismatch: have %x want %x", got, addr)
+	}
+
+	// A Keccak-512 hash, such as an event signature topic, fills the topic.
+	var hash512 Hash512
+	for i := range hash512 {
+		hash512[i] = byte(i + 1)
+	}
+	if got := Hash512ToLogTopic(hash512); !bytes.Equal(got.Bytes(), hash512[:]) {
+		t.Fatalf("64-byte hash topic mismatch: have %x want %x", got, hash512)
+	}
+}
+
+func TestParseLogTopic(t *testing.T) {
+	// Complete topics are preserved verbatim, whatever their alignment.
+	for _, want := range []LogTopic{
+		BytesToRightAlignedLogTopic([]byte{1, 2, 3}),
+		BytesToLeftAlignedLogTopic([]byte{1, 2, 3}),
+	} {
+		got, err := ParseLogTopic(want.Hex())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("topic changed during parsing: got %x, want %x", got, want)
+		}
+		if must := MustParseLogTopic(want.Hex()); must != want {
+			t.Fatalf("MustParseLogTopic mismatch: got %x, want %x", must, want)
+		}
+	}
+
+	// Anything but a 0x-prefixed string of exactly LogTopicLength bytes is rejected.
+	for _, invalid := range []string{
+		"",
+		"0x",
+		"0x010203",
+		"0x" + strings.Repeat("11", LogTopicLength-1),
+		"0x" + strings.Repeat("11", LogTopicLength+1),
+		strings.Repeat("11", LogTopicLength),
+	} {
+		if _, err := ParseLogTopic(invalid); err == nil {
+			t.Fatalf("expected error parsing %q", invalid)
+		}
+	}
+}
+
 func TestIsAddress(t *testing.T) {
 	tests := []struct {
 		str string
@@ -66,6 +152,60 @@ func TestIsAddress(t *testing.T) {
 				test.str, result, test.exp)
 		}
 	}
+}
+
+func TestIsHexEncodedHash(t *testing.T) {
+	tests := []struct {
+		str string
+		exp bool
+	}{
+		{strings.Repeat("5a", HashLength), true},
+		{"0x" + strings.Repeat("5a", HashLength), true},
+		{"0X" + strings.Repeat("5a", HashLength), true},
+		{strings.Repeat("0", 2*HashLength), true},
+		{"0x" + strings.Repeat("0", 2*HashLength), true},
+		{strings.Repeat("0", 2*HashLength-1), false},
+		{strings.Repeat("0", 2*HashLength+1), false},
+		{"0x" + strings.Repeat("0", 2*HashLength-1), false},
+		{"0x" + strings.Repeat("0", 2*HashLength+1), false},
+		{"0x" + strings.Repeat("0", 2*HashLength-1) + "x", false},
+		{"Q" + strings.Repeat("0", 2*HashLength), false},
+	}
+
+	for _, test := range tests {
+		if result := IsHexEncodedHash(test.str); result != test.exp {
+			t.Errorf("IsHexEncodedHash(%s) == %v; expected %v",
+				test.str, result, test.exp)
+		}
+	}
+}
+
+func TestMustParseAddress(t *testing.T) {
+	input := "Q" + strings.Repeat("5a", AddressLength)
+	if got, want := MustParseAddress(input), BytesToAddress(Hex2Bytes(strings.TrimPrefix(input, "Q"))); got != want {
+		t.Fatalf("unexpected address: got %s want %s", got, want)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for invalid address")
+		}
+	}()
+	MustParseAddress("Q" + strings.Repeat("0", 40))
+}
+
+func TestMustParseMixedcaseAddress(t *testing.T) {
+	input := "Q" + strings.Repeat("5a", AddressLength)
+	if got := MustParseMixedcaseAddress(input); got.String() != input {
+		t.Fatalf("unexpected mixed-case address: got %s want %s", got, input)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for invalid mixed-case address")
+		}
+	}()
+	MustParseMixedcaseAddress("Q" + strings.Repeat("0", 40))
 }
 
 func TestHashJsonValidation(t *testing.T) {
@@ -142,7 +282,7 @@ func TestAddressHexQIP55Checksum(t *testing.T) {
 		{"Q" + strings.Repeat("0", 88) + "D1220a0cf47c7B9bE7a2e6bA89F429762E7b9ADb", "Q" + strings.Repeat("0", 88) + "d1220A0cf47c7B9BE7a2e6BA89f429762e7B9AdB"},
 	}
 	for i, test := range tests {
-		addr, _ := NewAddressFromString(test.Input)
+		addr := MustParseAddress(test.Input)
 		output := addr.Hex()
 		if output != test.Output {
 			t.Errorf("test #%d: failed to match when it should (%s != %s)", i, output, test.Output)
@@ -151,7 +291,7 @@ func TestAddressHexQIP55Checksum(t *testing.T) {
 }
 
 func BenchmarkAddressHex(b *testing.B) {
-	testAddr, _ := NewAddressFromString("Q" + strings.Repeat("0", 88) + "5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
+	testAddr := MustParseAddress("Q" + strings.Repeat("0", 88) + "5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
 	for b.Loop() {
 		testAddr.Hex()
 	}
@@ -188,10 +328,7 @@ func TestMixedcaseAccount_Address(t *testing.T) {
 		Valid bool
 	}
 	lowercase := "Q" + strings.Repeat("0", 88) + "ae967917c465db8578ca9024c205720b1a3651a9"
-	addr, err := NewAddressFromString(lowercase)
-	if err != nil {
-		t.Fatal(err)
-	}
+	addr := MustParseAddress(lowercase)
 	canonical := addr.Hex()
 	if err := json.Unmarshal([]byte(fmt.Sprintf(`[
 			{"A" : "%s", "Valid": true},
@@ -558,6 +695,100 @@ func TestHash_Format(t *testing.T) {
 			out:  fmt.Sprintf("%t", hash),
 			want: "%!t(hash=b26f2b342aab24bcf63ea218c6a9274d30ab9a15a218c6a9274d30ab9a151000)",
 		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.out != tt.want {
+				t.Errorf("%s does not render as expected:\n got %s\nwant %s", tt.name, tt.out, tt.want)
+			}
+		})
+	}
+}
+
+func TestLogTopic_Format(t *testing.T) {
+	var topic LogTopic
+	topic[0], topic[LogTopicLength-1] = 0xb2, 0x2a
+
+	var (
+		lower = "b2" + strings.Repeat("00", LogTopicLength-2) + "2a"
+		upper = strings.ToUpper(lower)
+	)
+	tests := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{name: "print", out: fmt.Sprint(topic), want: "0x" + lower},
+		{
+			name: "printf-s",
+			out: func() string {
+				buf := new(bytes.Buffer)
+				fmt.Fprintf(buf, "%s", topic)
+				return buf.String()
+			}(),
+			want: "0x" + lower,
+		},
+		{name: "printf-v", out: fmt.Sprintf("%v", topic), want: "0x" + lower},
+		{name: "printf-q", out: fmt.Sprintf("%q", topic), want: `"0x` + lower + `"`},
+		{name: "printf-x", out: fmt.Sprintf("%x", topic), want: lower},
+		{name: "printf-X", out: fmt.Sprintf("%X", topic), want: upper},
+		{name: "printf-#x", out: fmt.Sprintf("%#x", topic), want: "0x" + lower},
+		{name: "printf-#X", out: fmt.Sprintf("%#X", topic), want: "0X" + upper},
+		// The original default formatter for byte slice
+		{
+			name: "printf-d",
+			out:  fmt.Sprintf("%d", topic),
+			want: "[178 " + strings.Repeat("0 ", LogTopicLength-2) + "42]",
+		},
+		// Invalid format char.
+		{name: "printf-t", out: fmt.Sprintf("%t", topic), want: "%!t(topic=" + lower + ")"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.out != tt.want {
+				t.Errorf("%s does not render as expected:\n got %s\nwant %s", tt.name, tt.out, tt.want)
+			}
+		})
+	}
+}
+
+func TestStorageValue64_Format(t *testing.T) {
+	var value StorageValue64
+	value[0], value[StorageValue64Length-1] = 0xb2, 0x2a
+
+	var (
+		lower = "b2" + strings.Repeat("00", StorageValue64Length-2) + "2a"
+		upper = strings.ToUpper(lower)
+	)
+	tests := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{name: "print", out: fmt.Sprint(value), want: "0x" + lower},
+		{
+			name: "printf-s",
+			out: func() string {
+				buf := new(bytes.Buffer)
+				fmt.Fprintf(buf, "%s", value)
+				return buf.String()
+			}(),
+			want: "0x" + lower,
+		},
+		{name: "printf-v", out: fmt.Sprintf("%v", value), want: "0x" + lower},
+		{name: "printf-q", out: fmt.Sprintf("%q", value), want: `"0x` + lower + `"`},
+		{name: "printf-x", out: fmt.Sprintf("%x", value), want: lower},
+		{name: "printf-X", out: fmt.Sprintf("%X", value), want: upper},
+		{name: "printf-#x", out: fmt.Sprintf("%#x", value), want: "0x" + lower},
+		{name: "printf-#X", out: fmt.Sprintf("%#X", value), want: "0X" + upper},
+		// The original default formatter for byte slice
+		{
+			name: "printf-d",
+			out:  fmt.Sprintf("%d", value),
+			want: "[178 " + strings.Repeat("0 ", StorageValue64Length-2) + "42]",
+		},
+		// Invalid format char.
+		{name: "printf-t", out: fmt.Sprintf("%t", value), want: "%!t(storagevalue=" + lower + ")"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

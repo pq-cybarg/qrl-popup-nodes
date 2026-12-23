@@ -37,7 +37,7 @@ import (
 
 const (
 	testInstance = "console-tester"
-	testAddress  = "Q000000000000000000000000000000000000000000000000000000008605cdbbdb6d264aa742e77020dcbc58fcdce182"
+	testAddress  = "Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000008605cdbbdb6d264aa742e77020dcbc58fcdce182"
 )
 
 // hookedPrompter implements UserPrompter to simulate use input via channels.
@@ -93,7 +93,7 @@ func newTester(t *testing.T, confOverride func(*qrlconfig.Config)) *tester {
 	if err != nil {
 		t.Fatalf("failed to create node: %v", err)
 	}
-	feeRecipient, _ := common.NewAddressFromString(testAddress)
+	feeRecipient := common.MustParseAddress(testAddress)
 	qrlConf := &qrlconfig.Config{
 		Genesis: core.DeveloperGenesisBlock(11_500_000, common.Address{}),
 		Miner: miner.Config{
@@ -186,6 +186,41 @@ func TestEvaluate(t *testing.T) {
 	tester.console.Evaluate("2 + 2")
 	if output := tester.output.String(); !strings.Contains(output, "4") {
 		t.Fatalf("statement evaluation failed: have %s, want %s", output, "4")
+	}
+}
+
+func TestBlockSelectors(t *testing.T) {
+	tester := newTester(t, nil)
+	defer tester.Close(t)
+
+	// The raw RPC methods return hex quantities. The web3 methods return numbers.
+	js := tester.console.jsre
+	if _, err := js.Run(`var genesis = qrl.getBlockByNumber("0x0", false)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ expr, want string }{
+		{"genesis.number", "0x0"},
+		{"qrl.getBlock(genesis.number).number", "0"},
+		{"qrl.getBlock(genesis.hash).number", "0"},
+		{"qrl.getBlock('earliest').number", "0"},
+		{"qrl.getBlockTransactionCount(genesis.number)", "0"},
+		{"qrl.getBlockTransactionCount(genesis.hash)", "0"},
+		{"qrl.getTransactionFromBlock(genesis.number, 0)", "null"},
+		{"qrl.getTransactionFromBlock(genesis.hash, 0)", "null"},
+		{"qrl.getRawTransactionFromBlock(genesis.number, 0)", "0x"},
+		{"qrl.getRawTransactionFromBlock(genesis.hash, 0)", "0x"},
+		{"qrl.getBlockReceipts(qrl.getBlock(0).number).length", "0"},
+		{"qrl.getBlockReceipts(genesis.number).length", "0"},
+		{"qrl.getBlockReceipts(genesis.hash).length", "0"},
+		{"qrl.getBlockReceipts('earliest').length", "0"},
+		{"qrl.getBlockReceipts({blockHash: genesis.hash, requireCanonical: true}).length", "0"},
+	} {
+		got, err := js.Run(test.expr)
+		if err != nil {
+			t.Errorf("%s failed: %v", test.expr, err)
+		} else if got.String() != test.want {
+			t.Errorf("%s = %s, want %s", test.expr, got, test.want)
+		}
 	}
 }
 

@@ -56,7 +56,7 @@ func TestBloom(t *testing.T) {
 
 // TestBloomExtensively does some more thorough tests
 func TestBloomExtensively(t *testing.T) {
-	var exp = common.HexToHash("c8d3ca65cdb4874300a9e39475508f23ed6da09fdbc487f89a2dcf50b09eb263")
+	var exp = common.HexToHash("36dc45254e10fd57a8cddb1d520adf6116b91e5167fada69e326e1bec6845e9d")
 	var b Bloom
 	// Add 100 "random" things
 	for i := range 100 {
@@ -92,7 +92,7 @@ func BenchmarkBloom9Lookup(b *testing.B) {
 }
 
 func BenchmarkCreateBloom(b *testing.B) {
-	to, _ := common.NewAddressFromString("Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000299aabbccddeeff001122334455667788")
+	to := common.MustParseAddress("Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000299aabbccddeeff001122334455667788")
 	var txs = Transactions{
 		NewTx(&DynamicFeeTx{
 			Nonce:     1,
@@ -123,7 +123,7 @@ func BenchmarkCreateBloom(b *testing.B) {
 			GasUsed:         1,
 		},
 		&Receipt{
-			PostState:         common.Hash{2}.Bytes(),
+			Status:            ReceiptStatusSuccessful,
 			CumulativeGasUsed: 3,
 			Logs: []*Log{
 				{Address: common.BytesToAddress([]byte{0x22})},
@@ -146,7 +146,7 @@ func BenchmarkCreateBloom(b *testing.B) {
 		for b.Loop() {
 			bl = CreateBloom(rSmall)
 		}
-		var exp = common.HexToHash("c384c56ece49458a427c67b90fefe979ebf7104795be65dc398b280f24104949")
+		var exp = common.HexToHash("8fed7b1b50bf33ee3ca169ffbd73f3c0b796bb6be2656984e64306f6c0e4c8e2")
 		got := crypto.Keccak256Hash(bl.Bytes())
 		if got != exp {
 			b.Errorf("Got %x, exp %x", got, exp)
@@ -158,7 +158,7 @@ func BenchmarkCreateBloom(b *testing.B) {
 		for b.Loop() {
 			bl = CreateBloom(rLarge)
 		}
-		var exp = common.HexToHash("c384c56ece49458a427c67b90fefe979ebf7104795be65dc398b280f24104949")
+		var exp = common.HexToHash("8fed7b1b50bf33ee3ca169ffbd73f3c0b796bb6be2656984e64306f6c0e4c8e2")
 		got := crypto.Keccak256Hash(bl.Bytes())
 		if got != exp {
 			b.Errorf("Got %x, exp %x", got, exp)
