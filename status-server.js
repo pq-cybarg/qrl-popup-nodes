@@ -4904,6 +4904,110 @@ async function handleValidatorDuties(req, res) {
     }
 }
 
+// ========== VS-3 validator history ring buffer ==========
+//
+// Polls /qrl/v1/beacon/states/head/validators periodically (default
+// every 60s) and records a ring-buffer snapshot per epoch of each
+// validator's balance + effective_balance. GET /api/validator/history
+// serves the per-validator time series back for the REWARDS tab's
+// sparkline, with zero extra latency on the browser render.
+//
+// Keyed by (network, epoch). Deduped on same-epoch poll — if the
+// head slot hasn't crossed an epoch boundary since the last capture
+// we skip the write.
+
+const VALIDATOR_HISTORY_CAP = 64;      // keep last 64 epochs per network
+const VALIDATOR_HISTORY_POLL_MS = 60000; // 60s (localnet epochs are ~32 min at 60s slots)
+
+// network → { epochs: [{epoch, balances: Map<indexStr, {bal, eff, status}>}, ...] }
+const validatorHistoryStore = new Map();
+
+async function pollValidatorHistory(network) {
+    try {
+        const head = await beaconRestGet(network, '/qrl/v1/beacon/headers/head');
+        const slot = parseInt(head.data?.data?.header?.message?.slot || '0', 10);
+        const epoch = Math.floor(slot / 32);  // SLOTS_PER_EPOCH; override via genesis cfg later
+
+        let entry = validatorHistoryStore.get(network);
+        if (!entry) { entry = { epochs: [] }; validatorHistoryStore.set(network, entry); }
+
+        // Dedup: if the last recorded epoch matches, skip.
+        const last = entry.epochs[entry.epochs.length - 1];
+        if (last && last.epoch === epoch) return;
+
+        const r = await beaconRestGet(network, '/qrl/v1/beacon/states/head/validators');
+        const rows = Array.isArray(r.data?.data) ? r.data.data : [];
+        const balances = new Map();
+        for (const v of rows) {
+            balances.set(String(v.index), {
+                bal: v.balance,
+                eff: v.validator?.effective_balance,
+                status: v.status,
+            });
+        }
+        entry.epochs.push({ epoch, slot, timestamp: Date.now(), balances });
+        // Keep the ring bounded.
+        if (entry.epochs.length > VALIDATOR_HISTORY_CAP) {
+            entry.epochs.splice(0, entry.epochs.length - VALIDATOR_HISTORY_CAP);
+        }
+    } catch (e) {
+        // Swallow: a network down (early boot, chain reset) shouldn't
+        // kill the poller. Next tick retries.
+    }
+}
+
+// Boot the poller once per known beacon-bearing network. Each poll
+// runs independently so a slow beacon doesn't stall the others.
+function startValidatorHistoryPoller() {
+    const networks = Object.entries(networkConfigs)
+        .filter(([, cfg]) => cfg && cfg.beaconRpc)
+        .map(([id]) => id);
+    for (const n of networks) {
+        setInterval(() => pollValidatorHistory(n), VALIDATOR_HISTORY_POLL_MS);
+        // Fire once immediately so /history has at least one point.
+        pollValidatorHistory(n);
+    }
+}
+
+// GET /api/validator/history?network=<id>&index=<n>&epochs=<n>
+// → { success, index, epochs: [{epoch, slot, timestamp, balanceGwei,
+//                                effectiveBalanceGwei, status}, ...] }
+async function handleValidatorHistory(req, res) {
+    const u = new URL(req.url, 'http://localhost');
+    const network = u.searchParams.get('network') || 'zond-private';
+    const index   = u.searchParams.get('index');
+    const limit   = Math.min(parseInt(u.searchParams.get('epochs') || '64', 10) || 64, VALIDATOR_HISTORY_CAP);
+    if (!index) {
+        return jsonResponse(res, { success: false, error: 'index query parameter required' });
+    }
+    const entry = validatorHistoryStore.get(network);
+    if (!entry || entry.epochs.length === 0) {
+        return jsonResponse(res, {
+            success: true, network, index, epochs: [],
+            note: 'no history yet — cache warms up over the first poll cycle (~60s).',
+        });
+    }
+    const slice = entry.epochs.slice(-limit).map(e => {
+        const b = e.balances.get(String(index));
+        return {
+            epoch: e.epoch,
+            slot: e.slot,
+            timestamp: e.timestamp,
+            balanceGwei: b?.bal || null,
+            effectiveBalanceGwei: b?.eff || null,
+            status: b?.status || null,
+        };
+    });
+    jsonResponse(res, {
+        success: true,
+        network,
+        index,
+        epochs: slice,
+        cap: VALIDATOR_HISTORY_CAP,
+        pollIntervalMs: VALIDATOR_HISTORY_POLL_MS,
+    });
+}
+
 // GET /api/validator/local-keystores → list the locally-tracked
 // validator keystores under docker/data/dashboard-home/ (volume path
 // configurable via QRL_DASHBOARD_HOME). Returns pubkey + withdrawal
@@ -7174,6 +7278,8 @@ const server = http.createServer(async (req, res) => {
         await handleValidatorDuties(req, res);
     } else if (url.startsWith('/api/validator/local-keystores') && req.method === 'GET') {
         await handleValidatorLocalKeystores(req, res);
+    } else if (url.startsWith('/api/validator/history') && req.method === 'GET') {
+        await handleValidatorHistory(req, res);
     } else if (url === '/api/rpc' && req.method === 'POST') {
         await handleRpcPassthrough(req, res);
     } else if (url === '/api/proxy/json' && req.method === 'GET') {
@@ -7551,6 +7657,18 @@ if (tlsCertPath && tlsKeyPath) {
                     minVersion: 'TLSv1.3',
                     maxVersion: 'TLSv1.3',
                     ecdhCurve: 'X25519MLKEM768:X25519',
+                    // Mirror the mTLS opts from the browser-tier listener so
+                    // the per-route gate on /api/wallet/*, /api/release/*,
+                    // /api/compose/reset, etc. works over :8443 too. Without
+                    // this the PQ listener accepted connections but never
+                    // triggered a CertificateRequest, so authorized stayed
+                    // false with a null authorizationError and every mutating
+                    // call hit the 401 gate regardless of client cert.
+                    ...(clientCAPem ? {
+                        requestCert: true,
+                        rejectUnauthorized: false,
+                        ca: clientCAPem,
+                    } : {}),
                 };
                 const pqOnlyServer = https.createServer(pqOpts, server.listeners('request')[0]);
                 pqOnlyServer.listen(pqPort, () => {
@@ -7589,6 +7707,11 @@ if (httpAlsoWanted) {
     console.log(`(plain HTTP on ${PORT} suppressed — PQ TLS is the only listener; set QRL_HTTP_ENABLE=1 to also bind)`);
     verifyVendoredAssetIntegrity();
 }
+
+// Boot the per-network validator history poller once the server is up.
+// Safe no-op when no beacon REST endpoints are configured; otherwise
+// this populates the ring buffer that backs /api/validator/history.
+try { startValidatorHistoryPoller(); } catch (e) { console.warn(`validator history poller boot failed: ${e.message}`); }
 
 // ============================================================================
 // Tier 3a — Unix domain socket bind (same-uid-only API surface)

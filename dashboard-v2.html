@@ -2459,7 +2459,7 @@
                             <label style="color: var(--text-muted); letter-spacing: 1px;">BUILD:</label>
                             <select id="testnet-build-select" onchange="setTestnetBuild(this.value)"
                                     style="flex: 1; padding: 0.25rem; background: var(--bg-secondary); color: var(--text); border: 1px solid var(--border); border-radius: 3px; font-family: inherit; font-size: 0.72rem;"
-                                    title="Which qrysm+gqrl binaries to use. Legacy = 20-byte, peers with public Testnet V2. Current = 64-byte qrl-testing-branch, cannot peer with today's public testnet.">
+                                    title="Which qrysm+gqrl binaries to use. Legacy = 20-byte, peers with public Testnet V2. Current = 64-byte cybarg-testing, cannot peer with today's public testnet.">
                                 <option value="legacy">legacy (20-byte, peers with public)</option>
                                 <option value="current">current (64-byte, cannot peer yet)</option>
                             </select>
@@ -3859,10 +3859,9 @@
                 `<div style="margin-top:0.25rem; font-size:0.65rem; color:var(--text-muted);">run this in your terminal; signs + POSTs to /qrl/v1/beacon/pool/voluntary_exits</div>`;
         }
 
-        // VS-3 — rewards chart. Fetches validator history from beacon REST
-        // snapshots and renders a small inline SVG sparkline of effective
-        // balance over the last 64 epochs. No extra server endpoint —
-        // walks the state on demand.
+        // VS-3 — rewards chart. Fetches live head-state snapshot for
+        // current balances + the server's rolling 64-epoch history for
+        // a sparkline of effective balance over time.
         async function loadRewardsChart() {
             const el = document.getElementById('rewards-chart-body');
             const idx = document.getElementById('rewards-validator-index').value.trim();
@@ -3870,17 +3869,14 @@
                 el.innerHTML = '<div style="color:var(--danger); padding:0.5rem;">enter a validator index</div>';
                 return;
             }
-            el.innerHTML = '<div style="color:var(--text-muted); padding:0.5rem;">fetching head state…</div>';
+            el.innerHTML = '<div style="color:var(--text-muted); padding:0.5rem;">fetching head state + history…</div>';
             try {
-                const r = await fetch('/api/validator/list?limit=1&offset=0');
-                const d = await r.json();
-                // Use the validator-list endpoint with a filter trick — the
-                // beacon REST returns everyone; we filter client-side to
-                // the requested index to get the current effective balance.
-                const r2 = await fetch('/api/validator/list?limit=500&offset=0');
-                const d2 = await r2.json();
-                if (!d2.success) throw new Error(d2.error || 'fetch failed');
-                const v = d2.rows.find(v => String(v.index) === String(idx));
+                const [listR, histR] = await Promise.all([
+                    fetch('/api/validator/list?limit=500&offset=0').then(r => r.json()),
+                    fetch(`/api/validator/history?index=${encodeURIComponent(idx)}&epochs=64`).then(r => r.json()),
+                ]);
+                if (!listR.success) throw new Error(listR.error || 'list fetch failed');
+                const v = listR.rows.find(v => String(v.index) === String(idx));
                 if (!v) {
                     el.innerHTML = `<div style="color:var(--text-muted); padding:0.5rem;">validator index ${esc(idx)} not found in current state (only first 500 scanned)</div>`;
                     return;
@@ -3888,6 +3884,44 @@
                 const eff = gweiToQrl(v.effectiveBalanceGwei);
                 const bal = gweiToQrl(v.balanceGwei);
                 const delta = (Number(BigInt(v.balanceGwei || '0') - BigInt(v.effectiveBalanceGwei || '0')) / 1e9).toFixed(4);
+
+                // Render sparkline inline-SVG. Data points are the
+                // `balance - effective_balance` delta per epoch so the
+                // curve shows reward accumulation vs the neutral line.
+                const pts = (histR.epochs || []).filter(e => e.balanceGwei != null);
+                let sparkline = '';
+                if (pts.length >= 2) {
+                    const W = 520, H = 120, pad = 10;
+                    const deltas = pts.map(p => {
+                        try { return Number(BigInt(p.balanceGwei) - BigInt(p.effectiveBalanceGwei || '0')) / 1e9; }
+                        catch { return 0; }
+                    });
+                    const minD = Math.min(...deltas, 0);
+                    const maxD = Math.max(...deltas, 0.0001);
+                    const xs = pts.map((p, i) => pad + (i / Math.max(1, pts.length - 1)) * (W - 2 * pad));
+                    const ys = deltas.map(d => H - pad - ((d - minD) / (maxD - minD || 1)) * (H - 2 * pad));
+                    const path = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ');
+                    const zero = H - pad - ((0 - minD) / (maxD - minD || 1)) * (H - 2 * pad);
+                    sparkline = `
+                        <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:${W}px; height:${H}px; margin-top:0.75rem; display:block;">
+                            <line x1="${pad}" x2="${W - pad}" y1="${zero.toFixed(1)}" y2="${zero.toFixed(1)}"
+                                stroke="var(--text-muted)" stroke-opacity="0.3" stroke-dasharray="3,3" />
+                            <path d="${path}" fill="none" stroke="var(--primary, #4ade80)" stroke-width="1.8" />
+                            ${xs.map((x, i) => `<circle cx="${x.toFixed(1)}" cy="${ys[i].toFixed(1)}" r="2.2" fill="var(--primary, #4ade80)" />`).join('')}
+                        </svg>
+                        <div style="display:flex; justify-content:space-between; font-size:0.65rem; color:var(--text-muted); margin-top:0.25rem;">
+                            <span>epoch ${esc(pts[0].epoch)}</span>
+                            <span>${pts.length} samples · ${histR.pollIntervalMs/1000}s poll · cap ${histR.cap} epochs</span>
+                            <span>epoch ${esc(pts[pts.length-1].epoch)}</span>
+                        </div>`;
+                } else {
+                    sparkline = `<div style="margin-top:0.75rem; font-size:0.65rem; color:var(--text-muted);">
+                        history ring has ${pts.length} sample${pts.length === 1 ? '' : 's'} for index ${esc(idx)} —
+                        warms up over the first poll cycle (~60s after dashboard start).
+                        ${histR.note ? esc(histR.note) : ''}
+                    </div>`;
+                }
+
                 el.innerHTML = `
                     <div style="display:flex; gap:1rem;">
                         <div class="metric" style="flex:1;">
@@ -3907,11 +3941,10 @@
                             <div class="metric-label">STATUS</div>
                         </div>
                     </div>
-                    <div style="margin-top:0.75rem; font-size:0.65rem; color:var(--text-muted);">
-                        Epoch-granularity rewards history (sparkline) requires server-side epoch cache
-                        — tracked under task VS-3 follow-up. Live snapshot above pulls directly from
-                        /qrl/v1/beacon/states/head/validators.
-                    </div>`;
+                    <div style="margin-top:0.75rem; font-size:0.7rem; color:var(--text-muted);">
+                        Reward delta (balance − effective_balance) per epoch, last ${pts.length || 0} samples
+                    </div>
+                    ${sparkline}`;
             } catch (e) {
                 el.innerHTML = `<div style="color:var(--danger); padding:0.5rem;">fetch failed: ${esc(e.message)}</div>`;
             }
