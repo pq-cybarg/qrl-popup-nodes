@@ -6752,6 +6752,43 @@ const server = http.createServer(async (req, res) => {
 
     const url = req.url.split('?')[0];
 
+    // ---- mTLS per-route enforcement -----------------------------------
+    // When QRL_TLS_CLIENT_CA is set and the request is coming in over a
+    // TLS socket, gate mutating routes behind a valid client cert. The
+    // TLS layer already verified the cert chain against the CA; here we
+    // just check whether a valid cert was presented at all.
+    //
+    // Routes NOT in mtlsRequiredRoutes (read-only status, globe metrics,
+    // etc.) pass through anonymously — helpful for dashboards embedded
+    // in read-only kiosks.
+    if (process.env.QRL_TLS_CLIENT_CA
+            && req.socket && typeof req.socket.getPeerCertificate === 'function'
+            && req.socket.encrypted) {
+        const needsClientCert = mtlsRequiredRoutes.some(prefix => url.startsWith(prefix));
+        if (needsClientCert) {
+            const peerCert = req.socket.getPeerCertificate();
+            const ok = req.socket.authorized === true
+                    && peerCert && Object.keys(peerCert).length > 0;
+            if (!ok) {
+                res.writeHead(401, {
+                    ...securityHeaders(req),
+                    'Content-Type': 'application/json',
+                    'WWW-Authenticate': 'TLSClientCert realm="qrl-popup-node"',
+                });
+                res.end(JSON.stringify({
+                    error: 'client certificate required',
+                    route: url,
+                    tlsAuthorizationError: req.socket.authorizationError || null,
+                    hint: 'Issue an operator cert via scripts/gen-client-cert.sh, then re-request with --cert/--key.',
+                }));
+                return;
+            }
+            // Pass through: expose subject CN as req.clientCertSubject
+            // so handlers can log who did what.
+            req.clientCertSubject = peerCert.subject && peerCert.subject.CN;
+        }
+    }
+
     // Rate-limit /api/* per client IP.
     if (url.startsWith('/api/')) {
         const ip = req.socket.remoteAddress || 'unknown';
@@ -7136,6 +7173,21 @@ const tlsPort = parseInt(process.env.QRL_TLS_PORT || '8443', 10);
 const tlsPqCertPath = process.env.QRL_TLS_PQ_CERT;
 const tlsPqKeyPath = process.env.QRL_TLS_PQ_KEY;
 
+// mTLS (client-cert auth). When QRL_TLS_CLIENT_CA is set, the TLS
+// listener REQUESTS a client cert on every handshake; clients that
+// present one signed by the configured CA get flagged as authenticated
+// via req.socket.authorized === true. Clients that DON'T present a
+// cert still complete the handshake (rejectUnauthorized: false) — we
+// gate individual routes on authenticated-ness inside the request
+// handler, not at the TLS layer, so read-only endpoints stay
+// anonymous-friendly while mutating endpoints require a cert.
+const tlsClientCAPath = process.env.QRL_TLS_CLIENT_CA;
+// Comma-separated allowlist of route prefixes that REQUIRE mTLS. Falls
+// back to a default list of mutating endpoints when unset.
+const mtlsRequiredRoutes = (process.env.QRL_MTLS_REQUIRED_ROUTES
+    || '/api/wallet/,/api/release/,/api/compose/reset,/api/compose/down,/api/tls/gen-cert,/api/zond/reset')
+    .split(',').map(s => s.trim()).filter(Boolean);
+
 let pqTlsServer = null;
 if (tlsCertPath && tlsKeyPath) {
     const tls = require('tls');
@@ -7163,6 +7215,24 @@ if (tlsCertPath && tlsKeyPath) {
                 console.error(`PQ-cert setup failed (will serve classical only): ${e.message}`);
             }
         }
+        // mTLS: optional client-cert request. We ask for a cert on
+        // every handshake but do NOT force (`rejectUnauthorized: false`)
+        // so anonymous reads keep working. The per-route gate below
+        // (`mtlsRequiredRoutes`) rejects mutating requests that didn't
+        // present a cert. Requires the client to present a cert signed
+        // by QRL_TLS_CLIENT_CA — default pointer is the same QRL popup-
+        // node local CA that signs the server leaf.
+        let clientCAPem = null;
+        if (tlsClientCAPath) {
+            try {
+                clientCAPem = fs.readFileSync(tlsClientCAPath);
+                console.log(`mTLS armed — client CA: ${tlsClientCAPath}`);
+                console.log(`  routes requiring client cert: ${mtlsRequiredRoutes.join(' ')}`);
+            } catch (e) {
+                console.error(`mTLS CA read failed, mTLS DISABLED: ${e.message}`);
+                clientCAPem = null;
+            }
+        }
         const tlsOpts = {
             cert: fs.readFileSync(tlsCertPath),
             key:  fs.readFileSync(tlsKeyPath),
@@ -7186,6 +7256,12 @@ if (tlsCertPath && tlsKeyPath) {
                     cb(null, defaultCtx);
                 } catch (e) { cb(e, defaultCtx); }
             },
+            // mTLS wiring — only populated when a client CA is configured.
+            ...(clientCAPem ? {
+                requestCert: true,
+                rejectUnauthorized: false,  // per-route enforcement
+                ca: clientCAPem,
+            } : {}),
         };
         pqTlsServer = https.createServer(tlsOpts, server.listeners('request')[0]);
         pqTlsServer.listen(tlsPort, () => {
