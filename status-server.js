@@ -4473,7 +4473,9 @@ const RELEASE_DIR = path.join(REPO_ROOT, 'docker', 'out');
 const DOCKER_DIR  = path.join(REPO_ROOT, 'docker');
 
 // GET /api/release/artifacts → enumerate docker/out/ + detect which
-// tarballs are signed + which SHA256SUMS.qrlsig manifest exists.
+// tarballs are signed + which manifest (primary SHA3-384 or legacy
+// SHA-256) exists. The primary manifest is CNSA 2.0 approved; the
+// legacy one is retained only for pre-RC1 compat.
 async function handleReleaseArtifacts(req, res) {
     if (!fs.existsSync(RELEASE_DIR)) {
         return jsonResponse(res, {
@@ -4491,30 +4493,53 @@ async function handleReleaseArtifacts(req, res) {
                 return { name: n, path: p, sizeBytes: s.size, mtime: s.mtime };
             })
             .sort((a, b) => a.name.localeCompare(b.name));
-        const manifestPath = path.join(RELEASE_DIR, 'SHA256SUMS.txt');
-        const sigPath      = path.join(RELEASE_DIR, 'SHA256SUMS.txt.qrlsig');
-        let manifest = null, signature = null;
-        if (fs.existsSync(manifestPath)) {
-            const lines = fs.readFileSync(manifestPath, 'utf8').trim().split('\n');
-            manifest = { path: manifestPath, entries: lines.length };
-        }
-        if (fs.existsSync(sigPath)) {
-            try {
-                const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8'));
-                signature = {
-                    path: sigPath,
-                    algorithm: sig.algorithm,
-                    address: sig.address,
-                    publicKey: sig.publicKey,
-                    signaturePresent: !!sig.signature,
-                };
-            } catch (e) { signature = { path: sigPath, error: errDetail(e) }; }
-        }
-        // Enumerate release bundles too (release.sh output)
+
+        // Describe one manifest + its paired .qrlsig. Returns null when
+        // the manifest file is absent.
+        const describeManifest = (manifestName, hashLabel, cnsaApproved) => {
+            const mp = path.join(RELEASE_DIR, manifestName);
+            const sp = path.join(RELEASE_DIR, manifestName + '.qrlsig');
+            if (!fs.existsSync(mp)) return null;
+            const lines = fs.readFileSync(mp, 'utf8').trim().split('\n');
+            let signature = null;
+            if (fs.existsSync(sp)) {
+                try {
+                    const sig = JSON.parse(fs.readFileSync(sp, 'utf8'));
+                    signature = {
+                        path: sp,
+                        algorithm: sig.algorithm,
+                        signedOver: sig.signed_over,
+                        address: sig.address,
+                        publicKey: sig.publicKey,
+                        signaturePresent: !!sig.signature,
+                    };
+                } catch (e) { signature = { path: sp, error: errDetail(e) }; }
+            }
+            return { path: mp, entries: lines.length, hashAlgorithm: hashLabel, cnsa20Approved: cnsaApproved, signature };
+        };
+
+        // SHA3-384 is the primary post-RC1 manifest (CNSA 2.0, FIPS 202).
+        // SHA-256 is retained only for pre-RC1 consumers and is not on
+        // the CNSA 2.0 approval list.
+        const primary = describeManifest('SHA3-384SUMS.txt', 'SHA3-384', true);
+        const legacy  = describeManifest('SHA256SUMS.txt',   'SHA-256',  false);
+
+        const active = primary || legacy;
+        const manifest  = active ? { path: active.path, entries: active.entries, hashAlgorithm: active.hashAlgorithm, cnsa20Approved: active.cnsa20Approved } : null;
+        const signature = active ? active.signature : null;
+
         const bundles = entries
             .filter(n => /^qrl-popup-release-.*\.tar$/.test(n))
             .map(n => ({ name: n, path: path.join(RELEASE_DIR, n), sizeBytes: fs.statSync(path.join(RELEASE_DIR, n)).size }));
-        jsonResponse(res, { success: true, tarballs, manifest, signature, bundles });
+
+        jsonResponse(res, {
+            success: true,
+            tarballs,
+            manifest,          // primary if present, otherwise legacy
+            signature,         // signature paired with `manifest`
+            manifests: { primary, legacy },  // full view for UI badges
+            bundles,
+        });
     } catch (err) {
         jsonResponse(res, { success: false, error: errDetail(err) });
     }
@@ -4584,8 +4609,13 @@ async function handleReleaseSign(req, res) {
             success: !err,
             error: err ? errDetail(err) : null,
             output: out.slice(-4096),
-            manifestPath: path.join(RELEASE_DIR, 'SHA256SUMS.txt'),
-            sigPath:      path.join(RELEASE_DIR, 'SHA256SUMS.txt.qrlsig'),
+            // sign-images.sh now emits both manifests; the primary
+            // (SHA3-384) is the CNSA 2.0 target for post-RC1 consumers,
+            // SHA-256 is retained for pre-RC1 compat.
+            primaryManifestPath: path.join(RELEASE_DIR, 'SHA3-384SUMS.txt'),
+            primarySigPath:      path.join(RELEASE_DIR, 'SHA3-384SUMS.txt.qrlsig'),
+            legacyManifestPath:  path.join(RELEASE_DIR, 'SHA256SUMS.txt'),
+            legacySigPath:       path.join(RELEASE_DIR, 'SHA256SUMS.txt.qrlsig'),
         });
     });
 }
@@ -7090,9 +7120,11 @@ const server = http.createServer(async (req, res) => {
 // If the file drifts, we surface a very loud warning and REFUSE to serve
 // the worker script. Clients fall back to Tier 1 (server-side Argon2id)
 // which is still safe. See vendor/hash-wasm/README.md.
+//
+// Hash: SHA-384 (CNSA 2.0 approved; SHA-256 dropped under CNSA 2.0).
 const VENDOR_INTEGRITY = Object.freeze({
     'vendor/hash-wasm/argon2.umd.min.js':
-        'a39436077c1037ac5fd3ef5855026de16dee90a3bf4f2291b982e05a51cd1b07',
+        'ea62647b4ec2023e0aeae800192d103c72e58ee3b6f3fbc5a449623f30504b9d1aa793584c52df242b204d9b3c0af501',
 });
 function verifyVendoredAssetIntegrity() {
     const crypto = require('crypto');
@@ -7100,7 +7132,8 @@ function verifyVendoredAssetIntegrity() {
         const abs = path.join(__dirname, rel);
         try {
             const buf = fs.readFileSync(abs);
-            const sha = crypto.createHash('sha256').update(buf).digest('hex');
+            // SHA-384 per CNSA 2.0 (SHA-256 deprecated).
+            const sha = crypto.createHash('sha384').update(buf).digest('hex');
             if (sha !== expected) {
                 console.error(`[VENDOR INTEGRITY] MISMATCH for ${rel}:`);
                 console.error(`  expected: ${expected}`);

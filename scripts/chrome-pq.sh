@@ -63,6 +63,14 @@ done
 [[ -f "$CERT_PATH" ]] || { echo "cert not found: $CERT_PATH" >&2; exit 1; }
 
 # SPKI SHA-256, base64-encoded — this is what Chromium matches on.
+#
+# CNSA 2.0 note: SHA-256 is NOT on the CNSA 2.0 approval list, but the
+# algorithm is fixed by Chromium's --ignore-certificate-errors-spki-list
+# implementation (BoringSSL `net::HashValueTag::SHA256` — see Chromium
+# `net/cert/x509_util.cc`). We cannot substitute SHA-384 or SHA3-384
+# here without breaking the external API contract with the browser.
+# Audited and retained as an external-API-forced exception; see
+# docs/cnsa-hash-audit.md.
 SPKI="$(openssl x509 -in "$CERT_PATH" -pubkey -noout \
           | openssl pkey -pubin -outform der 2>/dev/null \
           | openssl dgst -sha256 -binary \

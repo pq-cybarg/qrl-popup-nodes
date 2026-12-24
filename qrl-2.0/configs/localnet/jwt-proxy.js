@@ -37,7 +37,7 @@ function createJWTToken() {
     // Create JWT token for engine API authentication
     // Standard JWT: header.payload.signature
     const header = {
-        alg: 'HS256',
+        alg: 'HS384',  // CNSA 2.0: HMAC-SHA-384 (HS256 deprecated)
         typ: 'JWT'
     };
 
@@ -50,7 +50,8 @@ function createJWTToken() {
     const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
 
     const signatureInput = `${encodedHeader}.${encodedPayload}`;
-    const signature = crypto.createHmac('sha256', JWT_SECRET_BYTES)
+    // HMAC-SHA-384 per CNSA 2.0 (SHA-256 deprecated).
+    const signature = crypto.createHmac('sha384', JWT_SECRET_BYTES)
                            .update(signatureInput)
                            .digest('base64url');
 

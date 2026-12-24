@@ -58,6 +58,12 @@ services:
       QRL_TLS_PQ_CERT: /opt/qrl/tls/mldsa-tls.cert
       QRL_TLS_PQ_KEY:  /opt/qrl/tls/mldsa-tls.key
       QRL_TLS_PQ_PORT: "8443"
+      # mTLS — when set, the Node server requests + validates client
+      # certs on every handshake, and the per-route middleware rejects
+      # mutating-API requests that didn't present a cert signed by
+      # this CA. See docs/tls-strategy.md and scripts/gen-client-cert.sh.
+      # Opt-out by unsetting QRL_TLS_CLIENT_CA.
+      QRL_TLS_CLIENT_CA: /opt/qrl/tls/qrl-local-ca/root.cert
     ports: !override
       - "127.0.0.1:${QRL_DASHBOARD_TLS_PORT:-8080}:8080"
       - "127.0.0.1:${QRL_DASHBOARD_PQ_PORT:-8443}:8443"

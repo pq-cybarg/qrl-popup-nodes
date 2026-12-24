@@ -65,15 +65,31 @@ done
 [[ -f "$CERT_PATH" ]] || { echo "cert not found: $CERT_PATH" >&2; exit 1; }
 
 # Derive the cert's subject + fingerprint for the removal path on
-# macOS (which deletes by SHA-1 hash).
+# macOS. Apple's `security delete-certificate -Z <hash>` takes ONLY a
+# SHA-1 hash — this is a legacy API and no SHA-384/SHA-256 variant is
+# exposed (confirmed via `security help delete-certificate` on macOS
+# 15.x, and Apple's `SecurityFoundation.framework`). SHA-1 is both
+# CNSA-2.0-deprecated and FIPS-deprecated for signing, but here it is
+# used ONLY as a locally-computed cert identifier for a lookup in the
+# user's own keychain — no attacker gets to supply a colliding cert
+# because the keychain already stores the exact bytes. Audited and
+# retained as an external-API-forced exception; see
+# docs/cnsa-hash-audit.md. Windows `certutil -delstore Root <sha1>`
+# below is the same constraint: Windows cert-store lookup takes the
+# SHA-1 thumbprint only.
 SUBJECT="$(openssl x509 -in "$CERT_PATH" -noout -subject | sed 's/^subject=//')"
 SHA1="$(openssl x509 -in "$CERT_PATH" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr A-Z a-z)"
 SHA256="$(openssl x509 -in "$CERT_PATH" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-Z a-z)"
+# SHA3-384 fingerprint (CNSA 2.0 approved) — printed alongside SHA-1
+# so an operator pinning the cert externally has a CNSA-compliant
+# identifier to use even though the OS keychain API only takes SHA-1.
+SHA3_384="$(openssl x509 -in "$CERT_PATH" -outform DER | openssl dgst -sha3-384 2>/dev/null | awk '{print $NF}' | tr A-Z a-z)"
 
 echo "cert:        $CERT_PATH"
 echo "subject:     $SUBJECT"
-echo "SHA-1:       $SHA1"
+echo "SHA-1:       $SHA1       (macOS/Windows keychain lookup; external-API-forced)"
 echo "SHA-256:     $SHA256"
+echo "SHA3-384:    ${SHA3_384:-unavailable}  (CNSA 2.0 approved; for external pinning)"
 echo "mode:        $MODE"
 echo
 
