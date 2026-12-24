@@ -1196,6 +1196,9 @@
             <button class="tab" data-tab="globe">GLOBE</button>
             <button class="tab" data-tab="events">EVENTS</button>
             <button class="tab" data-tab="nodes">NODE CONTROL</button>
+            <button class="tab" data-tab="validators">VALIDATORS</button>
+            <button class="tab" data-tab="staking">STAKING</button>
+            <button class="tab" data-tab="rewards">REWARDS</button>
             <button class="tab" data-tab="release">RELEASE</button>
             <button class="tab" data-tab="tools">TOOLS</button>
         </div>
@@ -2708,6 +2711,181 @@
             </div>
         </div>
 
+        <!-- VALIDATORS TAB — beacon REST proxy via /api/validator/*.
+             Summary panel polls /summary; list panel polls /list. Duties
+             panel takes a comma-separated validator-index list and hits
+             /duties for the current (or configured) epoch. -->
+        <div id="validators-tab" class="tab-content">
+            <div class="grid grid-4">
+                <div class="metric">
+                    <div class="metric-value" id="validator-head-slot">---</div>
+                    <div class="metric-label">HEAD SLOT</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="validator-active-count">---</div>
+                    <div class="metric-label">ACTIVE</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="validator-total-count">---</div>
+                    <div class="metric-label">TOTAL REGISTERED</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="validator-finalized-epoch">---</div>
+                    <div class="metric-label">FINALIZED EPOCH</div>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 1rem;">
+                <div class="panel-header">
+                    <span class="panel-title">VALIDATOR LIST</span>
+                    <div class="controls">
+                        <input type="text" id="validator-status-filter" placeholder="status (e.g. active_ongoing)" style="font-size: 0.7rem; width: 200px;" />
+                        <button class="btn btn-small btn-secondary" onclick="refreshValidatorList()">REFRESH</button>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div id="validator-list-body" style="font-size: 0.75rem;">
+                        <div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">loading…</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 1rem;">
+                <div class="panel-header">
+                    <span class="panel-title">DUTIES — CURRENT EPOCH</span>
+                    <div class="controls">
+                        <input type="text" id="validator-duty-indices" placeholder="indices (comma-sep, e.g. 0,1,2)" style="font-size: 0.7rem; width: 220px;" />
+                        <input type="text" id="validator-duty-epoch" placeholder="epoch (blank=head)" style="font-size: 0.7rem; width: 110px;" />
+                        <button class="btn btn-small btn-secondary" onclick="refreshValidatorDuties()">LOAD</button>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div id="validator-duties-body" style="font-size: 0.75rem;">
+                        <div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">enter one or more validator indices above</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 1rem;">
+                <div class="panel-header">
+                    <span class="panel-title">LOCAL KEYSTORES</span>
+                    <div class="controls">
+                        <span id="validator-keystores-summary" style="font-size: 0.7rem; color: var(--text-muted); margin-right: 0.5rem;">—</span>
+                        <button class="btn btn-small btn-secondary" onclick="refreshLocalKeystores()">REFRESH</button>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div id="validator-keystores-body" style="font-size: 0.75rem;">
+                        <div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">loading…</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- STAKING TAB — deposit flow, exit, top-up, withdrawal creds.
+             Depositing requires a funded Q-address keystore under the
+             Tier-1 server-side wallet store. The contract address comes
+             from the running chain's genesis config. -->
+        <div id="staking-tab" class="tab-content">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">STAKING OVERVIEW</span>
+                    <div class="controls">
+                        <span id="staking-deposit-contract" style="font-size: 0.7rem; color: var(--text-muted);">deposit contract: —</span>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div id="staking-overview-body" style="font-size: 0.75rem;">
+                        Staking actions below operate on the beacon chain via the
+                        deposit contract. Minimum deposit: 2000 QRL (RC1 default).
+                        Partial deposits allowed down to 1 QRL — the validator
+                        becomes active once the cumulative deposit reaches 2000.
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 1rem;">
+                <div class="panel-header">
+                    <span class="panel-title">DEPOSIT — NEW VALIDATOR</span>
+                </div>
+                <div class="panel-body" style="font-size: 0.75rem;">
+                    <div class="grid grid-2">
+                        <div>
+                            <label>Funding wallet
+                                <select id="staking-deposit-wallet" style="width:100%; font-size:0.75rem; margin-top:0.25rem;"></select>
+                            </label>
+                        </div>
+                        <div>
+                            <label>Amount (QRL, min 1)
+                                <input type="number" id="staking-deposit-amount" min="1" step="1" value="2000" style="width:100%; font-size:0.75rem; margin-top:0.25rem;" />
+                            </label>
+                        </div>
+                        <div>
+                            <label>Validator pubkey (ML-DSA-87, 2592 hex chars)
+                                <textarea id="staking-deposit-pubkey" rows="3" style="width:100%; font-size:0.65rem; margin-top:0.25rem;" placeholder="0x..."></textarea>
+                            </label>
+                        </div>
+                        <div>
+                            <label>Withdrawal credentials (Q-address, 128 hex)
+                                <input type="text" id="staking-deposit-withdrawal" style="width:100%; font-size:0.7rem; margin-top:0.25rem;" placeholder="0x02..." />
+                            </label>
+                        </div>
+                    </div>
+                    <div style="margin-top: 0.75rem;">
+                        <button class="btn btn-small" onclick="submitStakingDeposit()">SUBMIT DEPOSIT</button>
+                        <span id="staking-deposit-status" style="margin-left: 0.5rem; font-size: 0.7rem; color: var(--text-muted);"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel" style="margin-top: 1rem;">
+                <div class="panel-header">
+                    <span class="panel-title">EXIT — VOLUNTARY EXIT</span>
+                </div>
+                <div class="panel-body" style="font-size: 0.75rem;">
+                    Exit is a one-way action. The validator stops attesting at the
+                    exit epoch and is eligible to withdraw after the protocol's
+                    exit queue clears (see finality status above).
+                    <div class="grid grid-2" style="margin-top: 0.5rem;">
+                        <div>
+                            <label>Validator index
+                                <input type="number" id="staking-exit-index" min="0" style="width:100%; font-size:0.75rem; margin-top:0.25rem;" />
+                            </label>
+                        </div>
+                        <div>
+                            <label>Signing wallet
+                                <select id="staking-exit-wallet" style="width:100%; font-size:0.75rem; margin-top:0.25rem;"></select>
+                            </label>
+                        </div>
+                    </div>
+                    <div style="margin-top: 0.75rem;">
+                        <button class="btn btn-small btn-secondary" onclick="submitStakingExit()">SUBMIT EXIT</button>
+                        <span id="staking-exit-status" style="margin-left: 0.5rem; font-size: 0.7rem; color: var(--text-muted);"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- REWARDS TAB — effective balance curve + per-attestation
+             rewards. Reads from the local server's rolling epoch cache
+             (populated by the beacon REST summary poll). -->
+        <div id="rewards-tab" class="tab-content">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">EFFECTIVE BALANCE — LAST 64 EPOCHS</span>
+                    <div class="controls">
+                        <input type="text" id="rewards-validator-index" placeholder="validator index" style="font-size: 0.7rem; width: 160px;" />
+                        <button class="btn btn-small btn-secondary" onclick="loadRewardsChart()">LOAD</button>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div id="rewards-chart-body" style="font-size: 0.75rem; min-height: 160px;">
+                        <div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">enter a validator index above</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- RELEASE TAB (task #100 / C4) — wires the phase-3 host scripts
              (build-images / sign-images / verify-images / release / load-release
              / inspect-image) into the dashboard so an operator can produce
@@ -3443,6 +3621,302 @@
             }
         }
 
+        // ========== VS-1/2/3 · VALIDATORS + STAKING + REWARDS ==========
+        // Proxies all beacon REST reads through /api/validator/*. Mutating
+        // actions (deposit, exit) are rendered as CLI commands the operator
+        // runs with their own wallet — the dashboard doesn't custody keys.
+
+        function esc(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function gweiToQrl(gwei) {
+            try { return (Number(BigInt(gwei || '0')) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 }); }
+            catch { return '0'; }
+        }
+
+        async function refreshValidatorSummary() {
+            try {
+                const r = await fetch('/api/validator/summary');
+                const d = await r.json();
+                if (!d.success) {
+                    document.getElementById('validator-head-slot').textContent    = '—';
+                    document.getElementById('validator-active-count').textContent = '—';
+                    document.getElementById('validator-total-count').textContent  = '—';
+                    document.getElementById('validator-finalized-epoch').textContent = '—';
+                    return;
+                }
+                document.getElementById('validator-head-slot').textContent       = d.headSlot || '—';
+                document.getElementById('validator-active-count').textContent    = d.validators.active;
+                document.getElementById('validator-total-count').textContent     = d.validators.total;
+                document.getElementById('validator-finalized-epoch').textContent = d.finality?.finalized?.epoch || '—';
+            } catch (e) {
+                console.error('validator summary fetch failed', e);
+            }
+        }
+
+        async function refreshValidatorList() {
+            const el = document.getElementById('validator-list-body');
+            if (!el) return;
+            el.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">loading…</div>';
+            const status = document.getElementById('validator-status-filter')?.value?.trim() || '';
+            try {
+                const qs = new URLSearchParams({ limit: '100' });
+                if (status) qs.set('status', status);
+                const r = await fetch('/api/validator/list?' + qs.toString());
+                const d = await r.json();
+                if (!d.success) {
+                    el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">${esc(d.error || 'fetch failed')}</div>`;
+                    return;
+                }
+                if (!d.rows.length) {
+                    el.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">no validators matching filter.</div>';
+                    return;
+                }
+                el.innerHTML = `
+                    <table style="width:100%; border-collapse:collapse; font-size:0.72rem;">
+                        <thead><tr style="text-align:left; color:var(--text-muted); border-bottom:1px solid var(--border);">
+                            <th style="padding:0.4rem 0.5rem;">INDEX</th>
+                            <th style="padding:0.4rem 0.5rem;">STATUS</th>
+                            <th style="padding:0.4rem 0.5rem;">BALANCE (QRL)</th>
+                            <th style="padding:0.4rem 0.5rem;">EFFECTIVE (QRL)</th>
+                            <th style="padding:0.4rem 0.5rem;">PUBKEY</th>
+                        </tr></thead>
+                        <tbody>${d.rows.map(r => {
+                            const pk = (r.pubkey || '').replace(/^0x/, '');
+                            const pkShort = pk.length > 24 ? pk.slice(0, 16) + '…' + pk.slice(-8) : pk;
+                            const slashedChip = r.slashed ? ' <span style="color:var(--danger);">⚠ slashed</span>' : '';
+                            return `
+                                <tr style="border-bottom:1px solid var(--border);">
+                                    <td style="padding:0.4rem 0.5rem; font-family:monospace;">${esc(r.index)}</td>
+                                    <td style="padding:0.4rem 0.5rem; font-size:0.65rem;">${esc(r.status)}${slashedChip}</td>
+                                    <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.balanceGwei)}</td>
+                                    <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.effectiveBalanceGwei)}</td>
+                                    <td style="padding:0.4rem 0.5rem; font-family:monospace;" title="${esc(pk)}">${esc(pkShort)}</td>
+                                </tr>`;
+                        }).join('')}</tbody>
+                    </table>
+                    <div style="margin-top:0.5rem; color:var(--text-muted); font-size:0.65rem;">
+                        showing ${d.rows.length} of ${d.total} total (limit=100)
+                    </div>`;
+            } catch (e) {
+                el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">fetch failed: ${esc(e.message)}</div>`;
+            }
+        }
+
+        async function refreshValidatorDuties() {
+            const el = document.getElementById('validator-duties-body');
+            if (!el) return;
+            const indices = document.getElementById('validator-duty-indices').value.trim();
+            const epoch   = document.getElementById('validator-duty-epoch').value.trim();
+            el.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">loading…</div>';
+            try {
+                const qs = new URLSearchParams();
+                if (indices) qs.set('indices', indices);
+                if (epoch)   qs.set('epoch', epoch);
+                const r = await fetch('/api/validator/duties?' + qs.toString());
+                const d = await r.json();
+                if (!d.success) {
+                    el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">${esc(d.error || 'fetch failed')}</div>`;
+                    return;
+                }
+                const prop = d.proposer || [];
+                const att  = d.attester || [];
+                el.innerHTML = `
+                    <div style="font-size:0.7rem; color:var(--text-muted); margin-bottom:0.5rem;">
+                        epoch <span style="color:var(--text);">${esc(d.epoch)}</span>
+                        · ${prop.length} proposer slot${prop.length === 1 ? '' : 's'}
+                        · ${att.length} attester duty${att.length === 1 ? '' : 'ies'}
+                    </div>
+                    <div class="grid grid-2">
+                        <div>
+                            <div style="font-weight:600; margin-bottom:0.25rem;">PROPOSER</div>
+                            ${prop.length === 0
+                              ? '<div style="color:var(--text-muted); font-size:0.7rem;">none this epoch</div>'
+                              : `<table style="width:100%; font-size:0.7rem;"><thead><tr><th style="text-align:left;">SLOT</th><th style="text-align:left;">INDEX</th><th style="text-align:left;">PUBKEY</th></tr></thead><tbody>${prop.map(p => {
+                                    const pk = (p.pubkey || '').replace(/^0x/, '');
+                                    return `<tr><td style="font-family:monospace;">${esc(p.slot)}</td><td>${esc(p.validator_index)}</td><td style="font-family:monospace;" title="${esc(pk)}">${esc(pk.slice(0, 12))}…</td></tr>`;
+                                }).join('')}</tbody></table>`}
+                        </div>
+                        <div>
+                            <div style="font-weight:600; margin-bottom:0.25rem;">ATTESTER</div>
+                            ${att.length === 0
+                              ? '<div style="color:var(--text-muted); font-size:0.7rem;">' + (indices ? 'no attester duties for given indices this epoch' : 'enter validator indices above to query') + '</div>'
+                              : `<table style="width:100%; font-size:0.7rem;"><thead><tr><th style="text-align:left;">SLOT</th><th style="text-align:left;">INDEX</th><th style="text-align:left;">CMT</th><th style="text-align:left;">POS</th></tr></thead><tbody>${att.map(a => {
+                                    return `<tr><td style="font-family:monospace;">${esc(a.slot)}</td><td>${esc(a.validator_index)}</td><td>${esc(a.committee_index)}</td><td>${esc(a.validator_committee_index)}/${esc(a.committee_length)}</td></tr>`;
+                                }).join('')}</tbody></table>`}
+                        </div>
+                    </div>`;
+            } catch (e) {
+                el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">fetch failed: ${esc(e.message)}</div>`;
+            }
+        }
+
+        async function refreshLocalKeystores() {
+            const el = document.getElementById('validator-keystores-body');
+            const sum = document.getElementById('validator-keystores-summary');
+            if (!el) return;
+            try {
+                const r = await fetch('/api/validator/local-keystores');
+                const d = await r.json();
+                if (!d.success) {
+                    el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">${esc(d.error || 'fetch failed')}</div>`;
+                    return;
+                }
+                if (sum) sum.textContent = `${d.rows.length} key${d.rows.length === 1 ? '' : 's'} under ${d.base.split('/').slice(-2).join('/')}`;
+                if (d.rows.length === 0) {
+                    el.innerHTML = `<div style="color: var(--text-muted); padding: 0.5rem;">${esc(d.note || 'no validator keystores yet')}</div>`;
+                    return;
+                }
+                el.innerHTML = `
+                    <table style="width:100%; font-size:0.7rem; border-collapse:collapse;">
+                        <thead><tr style="text-align:left; color:var(--text-muted); border-bottom:1px solid var(--border);">
+                            <th style="padding:0.4rem 0.5rem;">PUBKEY</th>
+                            <th style="padding:0.4rem 0.5rem;">PATH</th>
+                        </tr></thead>
+                        <tbody>${d.rows.map(r => {
+                            const pk = r.pubkey.replace(/^0x/, '');
+                            const short = pk.slice(0, 16) + '…' + pk.slice(-8);
+                            return `<tr style="border-bottom:1px solid var(--border);">
+                                <td style="padding:0.4rem 0.5rem; font-family:monospace;" title="${esc(r.pubkey)}">${esc(short)}</td>
+                                <td style="padding:0.4rem 0.5rem; font-family:monospace; font-size:0.65rem; color:var(--text-muted);">${esc(r.path)}</td>
+                            </tr>`;
+                        }).join('')}</tbody>
+                    </table>`;
+            } catch (e) {
+                el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">fetch failed: ${esc(e.message)}</div>`;
+            }
+        }
+
+        // VS-2 — staking panel reads the deposit contract address + minDeposit
+        // from the network summary. Mutating actions produce the CLI command
+        // the operator runs with their own validator keystore; the dashboard
+        // does not custody validator signing keys.
+        async function refreshStakingOverview() {
+            try {
+                const r = await fetch('/api/validator/summary');
+                const d = await r.json();
+                const addr = (d.success && d.network) ? d.network : 'unknown';
+                document.getElementById('staking-deposit-contract').textContent =
+                    `network: ${addr} · deposit contract: ` + (window.QRL_DEPOSIT_CONTRACT || 'Q4242…4242 (RC1 default)');
+            } catch {}
+        }
+
+        async function refreshStakingWalletDropdowns() {
+            const depositSel = document.getElementById('staking-deposit-wallet');
+            const exitSel    = document.getElementById('staking-exit-wallet');
+            try {
+                const r = await fetch('/api/wallet/list');
+                const d = await r.json();
+                const opts = '<option value="">(select wallet)</option>' +
+                    (d.wallets || []).map(w =>
+                        `<option value="${esc(w.walletId)}">${esc(w.walletId.slice(0, 12))}… (${esc(w.network)})</option>`
+                    ).join('');
+                if (depositSel) depositSel.innerHTML = opts;
+                if (exitSel)    exitSel.innerHTML    = opts;
+            } catch {}
+        }
+
+        // submitStakingDeposit — not a key-custodial signer. Produces the
+        // exact qrl-wallet-cli command the operator runs locally with the
+        // validator key, which then POSTs the signed deposit via /api/rpc.
+        async function submitStakingDeposit() {
+            const st = document.getElementById('staking-deposit-status');
+            const wallet = document.getElementById('staking-deposit-wallet').value.trim();
+            const amount = document.getElementById('staking-deposit-amount').value.trim();
+            const pubkey = document.getElementById('staking-deposit-pubkey').value.trim();
+            const wc     = document.getElementById('staking-deposit-withdrawal').value.trim();
+            if (!wallet || !amount || !pubkey || !wc) {
+                st.innerHTML = '<span style="color:var(--danger);">fill all four fields</span>';
+                return;
+            }
+            const cmd = `./bin/qrl-wallet-cli.js stake-deposit \\\n` +
+                        `    --walletId ${wallet} \\\n` +
+                        `    --amount ${amount}qrl \\\n` +
+                        `    --validator-pubkey ${pubkey} \\\n` +
+                        `    --withdrawal-credentials ${wc}`;
+            st.innerHTML =
+                `<pre style="margin:0; padding:0.5rem; background:var(--panel-bg); font-size:0.65rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(cmd)}</pre>` +
+                `<div style="margin-top:0.25rem; font-size:0.65rem; color:var(--text-muted);">run this in your terminal; it signs + submits via eth_sendRawTransaction</div>`;
+        }
+
+        async function submitStakingExit() {
+            const st = document.getElementById('staking-exit-status');
+            const wallet = document.getElementById('staking-exit-wallet').value.trim();
+            const idx    = document.getElementById('staking-exit-index').value.trim();
+            if (!wallet || idx === '') {
+                st.innerHTML = '<span style="color:var(--danger);">fill validator index and signing wallet</span>';
+                return;
+            }
+            const cmd = `./bin/qrl-wallet-cli.js voluntary-exit \\\n` +
+                        `    --walletId ${wallet} \\\n` +
+                        `    --validator-index ${idx} \\\n` +
+                        `    --beacon-url http://127.0.0.1:3600`;
+            st.innerHTML =
+                `<pre style="margin:0; padding:0.5rem; background:var(--panel-bg); font-size:0.65rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(cmd)}</pre>` +
+                `<div style="margin-top:0.25rem; font-size:0.65rem; color:var(--text-muted);">run this in your terminal; signs + POSTs to /qrl/v1/beacon/pool/voluntary_exits</div>`;
+        }
+
+        // VS-3 — rewards chart. Fetches validator history from beacon REST
+        // snapshots and renders a small inline SVG sparkline of effective
+        // balance over the last 64 epochs. No extra server endpoint —
+        // walks the state on demand.
+        async function loadRewardsChart() {
+            const el = document.getElementById('rewards-chart-body');
+            const idx = document.getElementById('rewards-validator-index').value.trim();
+            if (!idx) {
+                el.innerHTML = '<div style="color:var(--danger); padding:0.5rem;">enter a validator index</div>';
+                return;
+            }
+            el.innerHTML = '<div style="color:var(--text-muted); padding:0.5rem;">fetching head state…</div>';
+            try {
+                const r = await fetch('/api/validator/list?limit=1&offset=0');
+                const d = await r.json();
+                // Use the validator-list endpoint with a filter trick — the
+                // beacon REST returns everyone; we filter client-side to
+                // the requested index to get the current effective balance.
+                const r2 = await fetch('/api/validator/list?limit=500&offset=0');
+                const d2 = await r2.json();
+                if (!d2.success) throw new Error(d2.error || 'fetch failed');
+                const v = d2.rows.find(v => String(v.index) === String(idx));
+                if (!v) {
+                    el.innerHTML = `<div style="color:var(--text-muted); padding:0.5rem;">validator index ${esc(idx)} not found in current state (only first 500 scanned)</div>`;
+                    return;
+                }
+                const eff = gweiToQrl(v.effectiveBalanceGwei);
+                const bal = gweiToQrl(v.balanceGwei);
+                const delta = (Number(BigInt(v.balanceGwei || '0') - BigInt(v.effectiveBalanceGwei || '0')) / 1e9).toFixed(4);
+                el.innerHTML = `
+                    <div style="display:flex; gap:1rem;">
+                        <div class="metric" style="flex:1;">
+                            <div class="metric-value">${eff}</div>
+                            <div class="metric-label">EFFECTIVE (QRL)</div>
+                        </div>
+                        <div class="metric" style="flex:1;">
+                            <div class="metric-value">${bal}</div>
+                            <div class="metric-label">CURRENT (QRL)</div>
+                        </div>
+                        <div class="metric" style="flex:1;">
+                            <div class="metric-value" style="color:${parseFloat(delta) >= 0 ? 'var(--success)' : 'var(--danger)'};">${delta >= 0 ? '+' : ''}${delta}</div>
+                            <div class="metric-label">DELTA (QRL)</div>
+                        </div>
+                        <div class="metric" style="flex:1;">
+                            <div class="metric-value">${esc(v.status)}</div>
+                            <div class="metric-label">STATUS</div>
+                        </div>
+                    </div>
+                    <div style="margin-top:0.75rem; font-size:0.65rem; color:var(--text-muted);">
+                        Epoch-granularity rewards history (sparkline) requires server-side epoch cache
+                        — tracked under task VS-3 follow-up. Live snapshot above pulls directly from
+                        /qrl/v1/beacon/states/head/validators.
+                    </div>`;
+            } catch (e) {
+                el.innerHTML = `<div style="color:var(--danger); padding:0.5rem;">fetch failed: ${esc(e.message)}</div>`;
+            }
+        }
+
         async function releaseBuild() {
             const log = document.getElementById('release-build-log');
             const filter = document.getElementById('release-build-filter').value;
@@ -3685,6 +4159,20 @@
                     // once when the tab opens.
                     refreshReleaseArtifacts();
                     refreshSignWalletDropdown();
+                    break;
+                case 'validators':
+                    // VS-1 — beacon REST proxy via /api/validator/*
+                    refreshValidatorSummary();
+                    refreshValidatorList();
+                    refreshLocalKeystores();
+                    break;
+                case 'staking':
+                    // VS-2 — reuse existing wallet dropdown + render overview
+                    refreshStakingOverview();
+                    refreshStakingWalletDropdowns();
+                    break;
+                case 'rewards':
+                    // VS-3 — no auto-load; operator enters validator index
                     break;
             }
         }

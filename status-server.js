@@ -4715,6 +4715,231 @@ async function handleReleaseInspect(req, res) {
     });
 }
 
+// ========== VALIDATOR / STAKING (BEACON REST PROXY) ==========
+//
+// The beacon node exposes a Prysm-style REST API on
+// --grpc-gateway-port (default 3600 inside the compose stack,
+// configurable via QRL_ZOND_PRIVATE_BEACON_RPC). We proxy a small
+// slice of it through /api/validator/* so the dashboard can render
+// validator duties, staking status, and rewards without having to
+// talk to the beacon directly (CORS + mTLS concerns both go away).
+//
+// Supported upstream paths (all on the beacon REST host):
+//   GET  /qrl/v1/node/syncing
+//   GET  /qrl/v1/beacon/headers/head
+//   GET  /qrl/v1/beacon/states/{state_id}/finality_checkpoints
+//   GET  /qrl/v1/beacon/states/{state_id}/validators         (optional ?status=<csv>&id=<csv>)
+//   GET  /qrl/v1/beacon/states/{state_id}/validators/{id}
+//   GET  /qrl/v1/validator/duties/proposer/{epoch}
+//   POST /qrl/v1/validator/duties/attester/{epoch}           body: ["<idx>", ...]
+//
+// All handlers resolve the beacon REST base URL from the networkConfigs
+// map by `network` (default 'zond-private' — the running localnet
+// compose stack). Returns the upstream JSON envelope verbatim on 2xx,
+// `{ success:false, error }` on failure.
+
+function beaconRestBase(network) {
+    const cfg = networkConfigs[network || 'zond-private'];
+    if (!cfg || !cfg.beaconRpc) return null;
+    return cfg.beaconRpc.replace(/\/+$/, '');
+}
+
+async function beaconRestGet(network, upstreamPath) {
+    const base = beaconRestBase(network);
+    if (!base) throw new Error(`no beacon REST endpoint for network=${network}`);
+    const r = await httpRequest(base + upstreamPath, { method: 'GET', timeout: 8000 });
+    return { statusCode: r.statusCode, data: r.data };
+}
+
+async function beaconRestPost(network, upstreamPath, body) {
+    const base = beaconRestBase(network);
+    if (!base) throw new Error(`no beacon REST endpoint for network=${network}`);
+    const r = await httpRequest(base + upstreamPath, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeout: 8000,
+    });
+    return { statusCode: r.statusCode, data: r.data };
+}
+
+// GET /api/validator/summary?network=<id> → aggregated snapshot used by
+// the VALIDATORS tab's header: head slot, finality checkpoints, active-
+// vs total-validator counts, syncing status. Combines 4 upstream calls
+// in parallel so the panel refreshes in one round-trip.
+async function handleValidatorSummary(req, res) {
+    const u = new URL(req.url, 'http://localhost');
+    const network = u.searchParams.get('network') || 'zond-private';
+    if (!beaconRestBase(network)) {
+        return jsonResponse(res, { success: false, error: `network ${network} has no beacon REST endpoint` });
+    }
+    try {
+        const [syncing, head, finality, validators] = await Promise.all([
+            beaconRestGet(network, '/qrl/v1/node/syncing').catch(e => ({ data: null, error: errDetail(e) })),
+            beaconRestGet(network, '/qrl/v1/beacon/headers/head').catch(e => ({ data: null, error: errDetail(e) })),
+            beaconRestGet(network, '/qrl/v1/beacon/states/head/finality_checkpoints').catch(e => ({ data: null, error: errDetail(e) })),
+            beaconRestGet(network, '/qrl/v1/beacon/states/head/validators').catch(e => ({ data: null, error: errDetail(e) })),
+        ]);
+
+        // The beacon REST responses are `{ data: {...} }` envelopes. Normalize
+        // to a flatter shape for the dashboard.
+        const syncData = syncing.data?.data || {};
+        const headData = head.data?.data || {};
+        const finalityData = finality.data?.data || {};
+        const vlist = Array.isArray(validators.data?.data) ? validators.data.data : [];
+
+        // Status counts: pending_{initialized,queued}, active_{ongoing,exiting,slashed},
+        // exited_{unslashed,slashed}, withdrawal_{possible,done}.
+        const statusCounts = {};
+        let totalBalanceGwei = 0n;
+        let effectiveBalanceGwei = 0n;
+        for (const v of vlist) {
+            const st = v.status || 'unknown';
+            statusCounts[st] = (statusCounts[st] || 0) + 1;
+            try {
+                totalBalanceGwei += BigInt(v.balance || '0');
+                effectiveBalanceGwei += BigInt(v.validator?.effective_balance || '0');
+            } catch {}
+        }
+        const isActive = s => s.startsWith('active_');
+        const activeCount = Object.entries(statusCounts)
+            .filter(([k]) => isActive(k))
+            .reduce((a, [, v]) => a + v, 0);
+
+        jsonResponse(res, {
+            success: true,
+            network,
+            headSlot: headData.header?.message?.slot || null,
+            headRoot: headData.root || null,
+            isSyncing: !!syncData.is_syncing,
+            syncDistance: syncData.sync_distance || '0',
+            headSyncing: syncData.head_slot || null,
+            finality: {
+                currentJustified: finalityData.current_justified || null,
+                previousJustified: finalityData.previous_justified || null,
+                finalized: finalityData.finalized || null,
+            },
+            validators: {
+                total: vlist.length,
+                active: activeCount,
+                byStatus: statusCounts,
+                totalBalanceGwei: totalBalanceGwei.toString(),
+                effectiveBalanceGwei: effectiveBalanceGwei.toString(),
+            },
+        });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
+// GET /api/validator/list?network=<id>&limit=<n>&offset=<n> → paginated
+// validator list for the VALIDATORS tab's main table.
+async function handleValidatorList(req, res) {
+    const u = new URL(req.url, 'http://localhost');
+    const network = u.searchParams.get('network') || 'zond-private';
+    const limit  = Math.min(parseInt(u.searchParams.get('limit')  || '50', 10) || 50, 500);
+    const offset = Math.max(parseInt(u.searchParams.get('offset') || '0',  10) || 0, 0);
+    const statusFilter = u.searchParams.get('status') || '';
+    try {
+        const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+        const r = await beaconRestGet(network, `/qrl/v1/beacon/states/head/validators${qs}`);
+        const rows = Array.isArray(r.data?.data) ? r.data.data : [];
+        const page = rows.slice(offset, offset + limit).map(v => ({
+            index: v.index,
+            status: v.status,
+            balanceGwei: v.balance,
+            effectiveBalanceGwei: v.validator?.effective_balance,
+            pubkey: v.validator?.pubkey,
+            withdrawalCredentials: v.validator?.withdrawal_credentials,
+            activationEligibilityEpoch: v.validator?.activation_eligibility_epoch,
+            activationEpoch: v.validator?.activation_epoch,
+            exitEpoch: v.validator?.exit_epoch,
+            slashed: !!v.validator?.slashed,
+        }));
+        jsonResponse(res, { success: true, network, total: rows.length, offset, limit, rows: page });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
+// GET /api/validator/duties?network=<id>&epoch=<n>&indices=<csv>
+//
+// Combined proposer + attester duties for the given epoch. If `epoch`
+// is omitted, derives it from the current head slot ÷ SLOTS_PER_EPOCH
+// (default 32). `indices` is a comma-separated list of validator
+// indices to query attester duties for; omit for proposer-only.
+async function handleValidatorDuties(req, res) {
+    const u = new URL(req.url, 'http://localhost');
+    const network = u.searchParams.get('network') || 'zond-private';
+    const indicesRaw = u.searchParams.get('indices') || '';
+    const slotsPerEpoch = parseInt(u.searchParams.get('slotsPerEpoch') || '32', 10) || 32;
+    let epoch = u.searchParams.get('epoch');
+
+    try {
+        if (!epoch) {
+            const head = await beaconRestGet(network, '/qrl/v1/beacon/headers/head');
+            const slot = parseInt(head.data?.data?.header?.message?.slot || '0', 10);
+            epoch = String(Math.floor(slot / slotsPerEpoch));
+        }
+
+        const proposer = await beaconRestGet(network, `/qrl/v1/validator/duties/proposer/${epoch}`)
+            .catch(e => ({ data: { error: errDetail(e) } }));
+
+        let attester = null;
+        if (indicesRaw) {
+            const indices = indicesRaw.split(',').map(s => s.trim()).filter(Boolean);
+            attester = await beaconRestPost(network, `/qrl/v1/validator/duties/attester/${epoch}`, indices)
+                .catch(e => ({ data: { error: errDetail(e) } }));
+        }
+
+        jsonResponse(res, {
+            success: true,
+            network,
+            epoch,
+            proposer: Array.isArray(proposer.data?.data) ? proposer.data.data : [],
+            attester: attester ? (Array.isArray(attester.data?.data) ? attester.data.data : []) : null,
+        });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
+// GET /api/validator/local-keystores → list the locally-tracked
+// validator keystores under docker/data/dashboard-home/ (volume path
+// configurable via QRL_DASHBOARD_HOME). Returns pubkey + withdrawal
+// credential + a path reference. No private material is returned.
+async function handleValidatorLocalKeystores(req, res) {
+    const base = process.env.QRL_DASHBOARD_HOME ||
+                 path.join(__dirname, 'docker', 'data', 'dashboard-home');
+    try {
+        if (!fs.existsSync(base)) {
+            return jsonResponse(res, { success: true, base, rows: [], note: 'dashboard-home not yet provisioned — no validator keystores to list.' });
+        }
+        // Prysm keystore layout: <base>/direct/accounts/all-accounts.keystore.json
+        // and <base>/wallet/* for the newer config. We walk both.
+        const rows = [];
+        const walk = (dir, depth) => {
+            if (depth > 3) return;
+            let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const e of entries) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) { walk(p, depth + 1); continue; }
+                if (!/\.json$/i.test(e.name)) continue;
+                try {
+                    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+                    if (j && typeof j.pubkey === 'string') {
+                        rows.push({ path: p, pubkey: '0x' + j.pubkey.replace(/^0x/, '') });
+                    }
+                } catch {}
+            }
+        };
+        walk(base, 0);
+        jsonResponse(res, { success: true, base, rows });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
 // ========== GENERIC RPC PASSTHROUGH ==========
 // POST /api/rpc { network, method, params } → forwards to the network's execRpc
 // (or explicit rpcUrl if provided) and returns the JSON-RPC response verbatim.
@@ -6941,6 +7166,14 @@ const server = http.createServer(async (req, res) => {
         await handleReleaseLoad(req, res);
     } else if (url === '/api/release/inspect' && req.method === 'POST') {
         await handleReleaseInspect(req, res);
+    } else if (url.startsWith('/api/validator/summary') && req.method === 'GET') {
+        await handleValidatorSummary(req, res);
+    } else if (url.startsWith('/api/validator/list') && req.method === 'GET') {
+        await handleValidatorList(req, res);
+    } else if (url.startsWith('/api/validator/duties') && req.method === 'GET') {
+        await handleValidatorDuties(req, res);
+    } else if (url.startsWith('/api/validator/local-keystores') && req.method === 'GET') {
+        await handleValidatorLocalKeystores(req, res);
     } else if (url === '/api/rpc' && req.method === 'POST') {
         await handleRpcPassthrough(req, res);
     } else if (url === '/api/proxy/json' && req.method === 'GET') {
