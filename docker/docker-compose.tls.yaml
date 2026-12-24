@@ -42,16 +42,25 @@ services:
     volumes:
       - ${QRL_TLS_HOST_DIR:-./tls}:/opt/qrl/tls:ro
     environment:
-      # PQ-TLS is the ONLY listener. The plain-HTTP side-channel is
-      # suppressed inside status-server.js when a cert is present
-      # (opt-back-in via QRL_HTTP_ENABLE=1). This removes the stray
-      # cleartext port a MitM could target + removes the HSTS/HTTPS
-      # mismatch that broke Firefox on 8080.
-      QRL_TLS_CERT: /opt/qrl/tls/cert.pem
-      QRL_TLS_KEY:  /opt/qrl/tls/key.pem
-      QRL_TLS_PORT: "8080"
+      # Dual-serve TLS. Two listeners, one process:
+      #   :8080 — "browser tier" — Ed25519 leaf signed by the local
+      #           QRL popup-node CA (install root in OS keychain to get
+      #           green-padlock); KEX is X25519MLKEM768 (FIPS 203).
+      #   :8443 — "PQ-aware tier" — ML-DSA-87-only cert (FIPS 204 Level 5);
+      #           same KEX. Browsers today cannot validate ML-DSA-87
+      #           chains — openssl 3.5 / node 22+ / future PQ-aware
+      #           clients connect here for a *fully* post-quantum
+      #           handshake (PQ KEM + PQ signature). Plain HTTP is
+      #           suppressed on both ports.
+      QRL_TLS_CERT:    /opt/qrl/tls/cert.pem
+      QRL_TLS_KEY:     /opt/qrl/tls/key.pem
+      QRL_TLS_PORT:    "8080"
+      QRL_TLS_PQ_CERT: /opt/qrl/tls/mldsa-tls.cert
+      QRL_TLS_PQ_KEY:  /opt/qrl/tls/mldsa-tls.key
+      QRL_TLS_PQ_PORT: "8443"
     ports: !override
       - "127.0.0.1:${QRL_DASHBOARD_TLS_PORT:-8080}:8080"
+      - "127.0.0.1:${QRL_DASHBOARD_PQ_PORT:-8443}:8443"
     healthcheck:
       # Probe the TLS listener with wget -k (busybox-wget on alpine
       # 3.24 links against OpenSSL 3.5 and accepts --no-check-certificate

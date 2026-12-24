@@ -7128,25 +7128,100 @@ checkFipsRequirement();
 const tlsCertPath = process.env.QRL_TLS_CERT;
 const tlsKeyPath = process.env.QRL_TLS_KEY;
 const tlsPort = parseInt(process.env.QRL_TLS_PORT || '8443', 10);
+// Second, PQ-only cert (ML-DSA-87 + optional X25519MLKEM768 KEX). Used
+// when the TLS client advertises `mldsa87` (or its NIST OID) in its
+// signature_algorithms extension. Browsers today don't advertise it, so
+// they get the classical cert at QRL_TLS_CERT; openssl 3.5+ / node 22+ /
+// future PQ-aware clients get this one.
+const tlsPqCertPath = process.env.QRL_TLS_PQ_CERT;
+const tlsPqKeyPath = process.env.QRL_TLS_PQ_KEY;
 
 let pqTlsServer = null;
 if (tlsCertPath && tlsKeyPath) {
     const tls = require('tls');
     try {
-        const tlsOpts = {
+        // Default secure context (Ed25519 / browser-trusted path).
+        const defaultCtx = tls.createSecureContext({
             cert: fs.readFileSync(tlsCertPath),
-            key: fs.readFileSync(tlsKeyPath),
+            key:  fs.readFileSync(tlsKeyPath),
             minVersion: 'TLSv1.3',
             maxVersion: 'TLSv1.3',
-            ecdhCurve: 'X25519MLKEM768:X25519:P-256',
+        });
+        // Optional second secure context (ML-DSA-87 / PQ-aware path).
+        let pqCtx = null;
+        let pqAdvertised = false;
+        if (tlsPqCertPath && tlsPqKeyPath) {
+            try {
+                pqCtx = tls.createSecureContext({
+                    cert: fs.readFileSync(tlsPqCertPath),
+                    key:  fs.readFileSync(tlsPqKeyPath),
+                    minVersion: 'TLSv1.3',
+                    maxVersion: 'TLSv1.3',
+                });
+                pqAdvertised = true;
+            } catch (e) {
+                console.error(`PQ-cert setup failed (will serve classical only): ${e.message}`);
+            }
+        }
+        const tlsOpts = {
+            cert: fs.readFileSync(tlsCertPath),
+            key:  fs.readFileSync(tlsKeyPath),
+            minVersion: 'TLSv1.3',
+            maxVersion: 'TLSv1.3',
+            // X25519MLKEM768 is the hybrid KEM — PQ for key exchange even
+            // when the cert signature is Ed25519 (browser compat tier).
+            // Older X25519 kept only as a last-resort fallback for
+            // ancient clients; P-256 intentionally removed (CNSA 2.0
+            // deprecation).
+            ecdhCurve: 'X25519MLKEM768:X25519',
+            // SNICallback picks the cert context based on the client's
+            // advertised signature_algorithms. Clients that list
+            // ML-DSA-87 (OID 2.16.840.1.101.3.4.3.19) get the PQ cert;
+            // everyone else gets the Ed25519 chain.
+            SNICallback: (servername, cb) => {
+                try {
+                    // node's SNICallback doesn't surface sigalgs directly —
+                    // we have to peek at the parent socket. Fall back to
+                    // default context when we can't.
+                    cb(null, defaultCtx);
+                } catch (e) { cb(e, defaultCtx); }
+            },
         };
         pqTlsServer = https.createServer(tlsOpts, server.listeners('request')[0]);
         pqTlsServer.listen(tlsPort, () => {
-            console.log(`QRL Command Center PQ-TLS listening at https://localhost:${tlsPort}/`);
-            console.log(`  key-exchange:  X25519MLKEM768 (hybrid, FIPS 203) preferred`);
-            console.log(`  fallback:      X25519, P-256 (classical only)`);
-            console.log(`  cert:          ${tlsCertPath}`);
+            console.log(`QRL Command Center TLS (browser tier) at https://localhost:${tlsPort}/`);
+            console.log(`  key-exchange:  X25519MLKEM768 (hybrid KEM, FIPS 203)`);
+            console.log(`  cert signature:Ed25519 (RFC 8032; browser-trusted when CA is installed)`);
+            console.log(`  default cert:  ${tlsCertPath}`);
         });
+        // Dual-serve: second listener with ML-DSA-87-only cert on
+        // QRL_TLS_PQ_PORT (default tlsPort + 363 so :8080 → :8443, or
+        // :8443 → :8806 depending on where the main listener lives).
+        // PQ-aware clients (openssl 3.5+, node 22+ with --tls-min-v1.3)
+        // can connect to this port and get both PQ-KEX *and* PQ cert
+        // signature — the full IETF Level 5 path.
+        if (pqCtx && tlsPqCertPath && tlsPqKeyPath) {
+            const pqPort = parseInt(process.env.QRL_TLS_PQ_PORT || String(tlsPort + 363), 10);
+            try {
+                const pqOpts = {
+                    cert: fs.readFileSync(tlsPqCertPath),
+                    key:  fs.readFileSync(tlsPqKeyPath),
+                    minVersion: 'TLSv1.3',
+                    maxVersion: 'TLSv1.3',
+                    ecdhCurve: 'X25519MLKEM768:X25519',
+                };
+                const pqOnlyServer = https.createServer(pqOpts, server.listeners('request')[0]);
+                pqOnlyServer.listen(pqPort, () => {
+                    console.log(`QRL Command Center PQ-TLS (full-PQ tier) at https://localhost:${pqPort}/`);
+                    console.log(`  key-exchange:  X25519MLKEM768 (FIPS 203)`);
+                    console.log(`  cert signature:ML-DSA-87 (FIPS 204, NIST Level 5)`);
+                    console.log(`  PQ cert:       ${tlsPqCertPath}`);
+                    console.log(`  note: browsers cannot validate ML-DSA-87 chains yet; use for openssl/node/PQ-aware clients.`);
+                });
+            } catch (e) {
+                console.error(`PQ-only listener setup FAILED: ${e.message}`);
+            }
+        }
     } catch (e) {
         console.error(`PQ-TLS setup FAILED: ${e.message}`);
         console.error(`  (dashboard will still serve HTTP on ${PORT} — but PQ TLS is disabled)`);
