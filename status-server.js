@@ -5044,6 +5044,150 @@ async function handleValidatorLocalKeystores(req, res) {
     }
 }
 
+// ========== STAKING — real on-chain deposit path ==========
+//
+// The dashboard does not custody validator keys. The deposit flow is:
+//
+//   1. Operator produces a signed DepositData locally via
+//      qrl-wallet-cli (or the beacon validator-client import tool).
+//      That gives us: pubkey (bytes), withdrawal_credentials (bytes),
+//      signature (bytes), deposit_data_root (bytes32). All hex strings.
+//
+//   2. POST /api/staking/build-deposit-call takes those four fields
+//      (plus `amountQrlGwei` for the tx.value) and returns the
+//      ABI-encoded calldata for the deposit contract's `deposit(bytes,
+//      bytes, bytes, bytes, bytes32) payable` function, plus the
+//      contract address pulled from the local chain's genesis config.
+//      The operator takes that + their funding wallet's signed tx
+//      (signed via POST /api/wallet/sign) and hands it back as:
+//
+//   3. POST /api/staking/submit-signed-deposit with { rawTx } →
+//      forwards to eth_sendRawTransaction on the execution RPC and
+//      returns the tx hash. The operator can then watch for the
+//      DepositEvent and the new validator's appearance in /api/
+//      validator/list after the next epoch boundary.
+//
+// This keeps the validator-signing key and the funding-wallet key off
+// the dashboard entirely; the dashboard only handles the mechanical
+// ABI encoding + RPC submit, both of which are reproducible from
+// published inputs.
+//
+// deposit() ABI: deposit(bytes pubkey, bytes withdrawal_recipient,
+//                        bytes randao_commitment, bytes signature,
+//                        bytes32 deposit_data_root)
+// selector = first 4 bytes of keccak-256(signature_string)
+//          = 0xc1da06e2 (precomputed; see docker exec openssl dgst -keccak-256).
+const DEPOSIT_SELECTOR_HEX = 'c1da06e2';
+
+function hexStrip0x(s) { return (s || '').replace(/^0x/i, ''); }
+function hexPad32(hex) {
+    const stripped = hexStrip0x(hex);
+    if (stripped.length > 64) throw new Error(`hex too long for bytes32: ${stripped.length}`);
+    return stripped.padStart(64, '0');
+}
+function hexWord(n) { return BigInt(n).toString(16).padStart(64, '0'); }
+function encBytes(hex) {
+    // ABI-encodes a `bytes` arg: 32-byte length + padded data (ceil(len/32)*32 bytes).
+    const bytes = hexStrip0x(hex);
+    if (bytes.length % 2 !== 0) throw new Error('odd-length hex for bytes');
+    const byteLen = bytes.length / 2;
+    const paddedLen = Math.ceil(byteLen / 32) * 32;
+    return hexWord(byteLen) + bytes.padEnd(paddedLen * 2, '0');
+}
+
+// POST /api/staking/build-deposit-call
+//   body: { pubkey, withdrawalCredentials, randaoCommitment, signature,
+//           depositDataRoot, amountQrlGwei?, network? }
+//   returns: { success, to, value, calldata, chainId }
+async function handleStakingBuildDeposit(req, res) {
+    try {
+        const body = await parseBody(req);
+        const { pubkey, withdrawalCredentials, randaoCommitment, signature, depositDataRoot } = body;
+        for (const [k, v] of Object.entries({ pubkey, withdrawalCredentials, randaoCommitment, signature, depositDataRoot })) {
+            if (!v || typeof v !== 'string') {
+                return jsonResponse(res, { success: false, error: `missing or invalid field: ${k}` });
+            }
+        }
+        const amountQrlGwei = String(body.amountQrlGwei || '2000000000000'); // 2000 QRL in gwei
+        const network = body.network || 'zond-private';
+        const cfg = networkConfigs[network];
+        if (!cfg || !cfg.execRpc) {
+            return jsonResponse(res, { success: false, error: `network ${network} has no execRpc` });
+        }
+
+        // Deposit contract address — pull from on-chain config via chainId lookup.
+        // For local networks, the deposit contract is deployed at the genesis
+        // template's deposit address (Q4242...4242 under RC1). Caller can
+        // override via body.contractAddress.
+        const contractAddress = body.contractAddress || 'Q4242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242';
+
+        // Static header: 5 args, 4 dynamic (bytes) + 1 static (bytes32).
+        // Offsets are byte-offsets from the start of the argument area
+        // (not from the selector). 32 bytes each = 5 × 32 = 160 bytes of
+        // head; dynamic data follows.
+        const args = ['pubkey','withdrawalCredentials','randaoCommitment','signature','depositDataRoot'];
+        let offset = 32 * args.length;  // past the head
+        const head = [];
+        const tail = [];
+        for (const name of args) {
+            if (name === 'depositDataRoot') {
+                head.push(hexPad32(depositDataRoot));
+            } else {
+                head.push(hexWord(offset));
+                const v = { pubkey, withdrawalCredentials, randaoCommitment, signature }[name];
+                const enc = encBytes(v);
+                tail.push(enc);
+                offset += enc.length / 2;
+            }
+        }
+        const calldata = '0x' + DEPOSIT_SELECTOR_HEX + head.join('') + tail.join('');
+
+        jsonResponse(res, {
+            success: true,
+            to: contractAddress,
+            value: '0x' + BigInt(amountQrlGwei).toString(16),
+            valueGwei: amountQrlGwei,
+            calldata,
+            network,
+            selector: '0x' + DEPOSIT_SELECTOR_HEX,
+            hint: 'Pass this to /api/wallet/sign as the tx payload (fill gasPrice/gasLimit/nonce via qrl_* RPC), then POST the signed rawTx to /api/staking/submit-signed-deposit.',
+        });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
+// POST /api/staking/submit-signed-deposit
+//   body: { rawTx, network? }
+//   returns: { success, txHash, network }
+async function handleStakingSubmit(req, res) {
+    try {
+        const body = await parseBody(req);
+        const { rawTx } = body;
+        const network = body.network || 'zond-private';
+        if (!rawTx || typeof rawTx !== 'string' || !/^0x[0-9a-fA-F]+$/.test(rawTx)) {
+            return jsonResponse(res, { success: false, error: 'rawTx must be a 0x-prefixed hex string' });
+        }
+        const cfg = networkConfigs[network];
+        if (!cfg || !cfg.execRpc) {
+            return jsonResponse(res, { success: false, error: `network ${network} has no execRpc` });
+        }
+        const r = await httpRequest(cfg.execRpc, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: { jsonrpc: '2.0', method: 'qrl_sendRawTransaction', params: [rawTx], id: Date.now() },
+            timeout: 10000,
+        });
+        const d = r.data || {};
+        if (d.error) {
+            return jsonResponse(res, { success: false, error: d.error.message || JSON.stringify(d.error), network });
+        }
+        jsonResponse(res, { success: true, txHash: d.result, network });
+    } catch (err) {
+        jsonResponse(res, { success: false, error: errDetail(err) });
+    }
+}
+
 // ========== GENERIC RPC PASSTHROUGH ==========
 // POST /api/rpc { network, method, params } → forwards to the network's execRpc
 // (or explicit rpcUrl if provided) and returns the JSON-RPC response verbatim.
@@ -7280,6 +7424,10 @@ const server = http.createServer(async (req, res) => {
         await handleValidatorLocalKeystores(req, res);
     } else if (url.startsWith('/api/validator/history') && req.method === 'GET') {
         await handleValidatorHistory(req, res);
+    } else if (url === '/api/staking/build-deposit-call' && req.method === 'POST') {
+        await handleStakingBuildDeposit(req, res);
+    } else if (url === '/api/staking/submit-signed-deposit' && req.method === 'POST') {
+        await handleStakingSubmit(req, res);
     } else if (url === '/api/rpc' && req.method === 'POST') {
         await handleRpcPassthrough(req, res);
     } else if (url === '/api/proxy/json' && req.method === 'GET') {
@@ -7557,7 +7705,7 @@ const tlsClientCAPath = process.env.QRL_TLS_CLIENT_CA;
 // Comma-separated allowlist of route prefixes that REQUIRE mTLS. Falls
 // back to a default list of mutating endpoints when unset.
 const mtlsRequiredRoutes = (process.env.QRL_MTLS_REQUIRED_ROUTES
-    || '/api/wallet/,/api/release/,/api/compose/reset,/api/compose/down,/api/tls/gen-cert,/api/zond/reset')
+    || '/api/wallet/,/api/release/,/api/compose/reset,/api/compose/down,/api/tls/gen-cert,/api/zond/reset,/api/staking/')
     .split(',').map(s => s.trim()).filter(Boolean);
 
 let pqTlsServer = null;

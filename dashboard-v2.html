@@ -1169,6 +1169,14 @@
                       title="Post-quantum TLS active — key-exchange via ML-KEM (FIPS 203)">
                     🛡 PQ TLS
                 </span>
+                <!-- Validator chip — active/total + finalized epoch. Polled
+                     alongside the other header metrics every 15s via
+                     refreshValidatorChip(). Hidden until the beacon REST
+                     proxy returns a valid summary. -->
+                <span id="validator-chip" style="display: none; font-size: 0.65rem; padding: 0.15rem 0.4rem; border: 1px solid #ffb86b; color: #ffb86b; letter-spacing: 1px;"
+                      title="Active validators / total registered · finalized epoch">
+                    ⛓ <span id="validator-chip-text">-</span>
+                </span>
                 <!-- Disk-space indicator — mirrors configure.sh preflight
                      (task #88). Green: >10GB; amber: 2-10GB; red: <2GB. -->
                 <span id="disk-badge" style="display: none; font-size: 0.65rem; padding: 0.15rem 0.4rem; border: 1px solid; letter-spacing: 1px;"
@@ -2459,7 +2467,7 @@
                             <label style="color: var(--text-muted); letter-spacing: 1px;">BUILD:</label>
                             <select id="testnet-build-select" onchange="setTestnetBuild(this.value)"
                                     style="flex: 1; padding: 0.25rem; background: var(--bg-secondary); color: var(--text); border: 1px solid var(--border); border-radius: 3px; font-family: inherit; font-size: 0.72rem;"
-                                    title="Which qrysm+gqrl binaries to use. Legacy = 20-byte, peers with public Testnet V2. Current = 64-byte cybarg-testing, cannot peer with today's public testnet.">
+                                    title="Which qrysm+gqrl binaries to use. Legacy = 20-byte, peers with public Testnet V2. Current = 64-byte qrl-testing-branch, cannot peer with today's public testnet.">
                                 <option value="legacy">legacy (20-byte, peers with public)</option>
                                 <option value="current">current (64-byte, cannot peer yet)</option>
                             </select>
@@ -2807,59 +2815,63 @@
             <div class="panel" style="margin-top: 1rem;">
                 <div class="panel-header">
                     <span class="panel-title">DEPOSIT — NEW VALIDATOR</span>
+                    <div class="controls">
+                        <span style="font-size: 0.65rem; color: var(--text-muted);">non-custodial: produces ABI-encoded calldata; you sign via wallet-cli</span>
+                    </div>
                 </div>
                 <div class="panel-body" style="font-size: 0.75rem;">
-                    <div class="grid grid-2">
-                        <div>
-                            <label>Funding wallet
-                                <select id="staking-deposit-wallet" style="width:100%; font-size:0.75rem; margin-top:0.25rem;"></select>
-                            </label>
-                        </div>
-                        <div>
-                            <label>Amount (QRL, min 1)
-                                <input type="number" id="staking-deposit-amount" min="1" step="1" value="2000" style="width:100%; font-size:0.75rem; margin-top:0.25rem;" />
-                            </label>
-                        </div>
-                        <div>
-                            <label>Validator pubkey (ML-DSA-87, 2592 hex chars)
-                                <textarea id="staking-deposit-pubkey" rows="3" style="width:100%; font-size:0.65rem; margin-top:0.25rem;" placeholder="0x..."></textarea>
-                            </label>
-                        </div>
-                        <div>
-                            <label>Withdrawal credentials (Q-address, 128 hex)
-                                <input type="text" id="staking-deposit-withdrawal" style="width:100%; font-size:0.7rem; margin-top:0.25rem;" placeholder="0x02..." />
-                            </label>
-                        </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <label style="display:flex; flex-direction:column; font-size:0.72rem;">Funding wallet
+                            <select id="staking-deposit-wallet" style="font-size:0.72rem; margin-top:0.2rem; padding:0.3rem;"></select>
+                        </label>
+                        <label style="display:flex; flex-direction:column; font-size:0.72rem;">Amount (QRL, min 2000)
+                            <input type="number" id="staking-deposit-amount" min="1" step="1" value="2000" style="font-size:0.72rem; margin-top:0.2rem; padding:0.3rem;" />
+                        </label>
                     </div>
+                    <label style="display:flex; flex-direction:column; font-size:0.72rem; margin-top:0.5rem;">Validator pubkey (ML-DSA-87, 0x + 5184 hex chars)
+                        <textarea id="staking-deposit-pubkey" rows="2" style="font-size:0.6rem; margin-top:0.2rem; padding:0.3rem; font-family:monospace; word-break:break-all;" placeholder="0x…"></textarea>
+                    </label>
+                    <label style="display:flex; flex-direction:column; font-size:0.72rem; margin-top:0.5rem;">Withdrawal credentials (0x02 + 62 hex, 128 total)
+                        <input type="text" id="staking-deposit-withdrawal" style="font-size:0.6rem; margin-top:0.2rem; padding:0.3rem; font-family:monospace;" placeholder="0x02…" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; font-size:0.72rem; margin-top:0.5rem;">Deposit signature (ML-DSA-87, 0x + 9216 hex)
+                        <textarea id="staking-deposit-sig" rows="2" style="font-size:0.6rem; margin-top:0.2rem; padding:0.3rem; font-family:monospace; word-break:break-all;" placeholder="0x…"></textarea>
+                    </label>
+                    <label style="display:flex; flex-direction:column; font-size:0.72rem; margin-top:0.5rem;">deposit_data_root (bytes32, 0x + 64 hex)
+                        <input type="text" id="staking-deposit-root" style="font-size:0.6rem; margin-top:0.2rem; padding:0.3rem; font-family:monospace;" placeholder="0x…" />
+                    </label>
                     <div style="margin-top: 0.75rem;">
-                        <button class="btn btn-small" onclick="submitStakingDeposit()">SUBMIT DEPOSIT</button>
-                        <span id="staking-deposit-status" style="margin-left: 0.5rem; font-size: 0.7rem; color: var(--text-muted);"></span>
+                        <button class="btn btn-small" onclick="buildStakingDeposit()">BUILD CALL</button>
+                        <span style="font-size:0.65rem; color:var(--text-muted); margin-left:0.5rem;">step 1 — server encodes <code>deposit()</code> calldata; step 2 (sign) + 3 (submit) follow inline</span>
                     </div>
+                    <div id="staking-deposit-status" style="margin-top: 0.75rem;"></div>
                 </div>
             </div>
 
             <div class="panel" style="margin-top: 1rem;">
                 <div class="panel-header">
-                    <span class="panel-title">EXIT — VOLUNTARY EXIT</span>
+                    <span class="panel-title">VOLUNTARY EXIT</span>
+                    <div class="controls">
+                        <span style="font-size: 0.65rem; color: var(--text-muted);">non-custodial: paste signed SSZ exit message</span>
+                    </div>
                 </div>
                 <div class="panel-body" style="font-size: 0.75rem;">
                     Exit is a one-way action. The validator stops attesting at the
                     exit epoch and is eligible to withdraw after the protocol's
-                    exit queue clears (see finality status above).
-                    <div class="grid grid-2" style="margin-top: 0.5rem;">
-                        <div>
-                            <label>Validator index
-                                <input type="number" id="staking-exit-index" min="0" style="width:100%; font-size:0.75rem; margin-top:0.25rem;" />
-                            </label>
-                        </div>
-                        <div>
-                            <label>Signing wallet
-                                <select id="staking-exit-wallet" style="width:100%; font-size:0.75rem; margin-top:0.25rem;"></select>
-                            </label>
-                        </div>
+                    exit queue clears (see finality status in the VALIDATORS tab).
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.5rem;">
+                        <label style="display:flex; flex-direction:column; font-size:0.72rem;">Validator index
+                            <input type="number" id="staking-exit-index" min="0" style="font-size:0.72rem; margin-top:0.2rem; padding:0.3rem;" />
+                        </label>
+                        <label style="display:flex; flex-direction:column; font-size:0.72rem;">Signing wallet (unused — stays local)
+                            <select id="staking-exit-wallet" style="font-size:0.72rem; margin-top:0.2rem; padding:0.3rem;"></select>
+                        </label>
                     </div>
+                    <label style="display:flex; flex-direction:column; font-size:0.72rem; margin-top:0.5rem;">Signed voluntary-exit SSZ (hex, produced by qrl-wallet-cli sign-exit)
+                        <textarea id="staking-exit-signed" rows="2" style="font-size:0.6rem; margin-top:0.2rem; padding:0.3rem; font-family:monospace; word-break:break-all;" placeholder="0x…"></textarea>
+                    </label>
                     <div style="margin-top: 0.75rem;">
-                        <button class="btn btn-small btn-secondary" onclick="submitStakingExit()">SUBMIT EXIT</button>
+                        <button class="btn btn-small btn-secondary" onclick="submitStakingExit()">GENERATE SUBMIT COMMAND</button>
                         <span id="staking-exit-status" style="margin-left: 0.5rem; font-size: 0.7rem; color: var(--text-muted);"></span>
                     </div>
                 </div>
@@ -3150,7 +3162,26 @@
             refreshDashboardIdentity();
             refreshOtherStacks();
             setInterval(refreshOtherStacks, 60000);
+            // Validator chip in the header — one call per 15s, cheap.
+            refreshValidatorChip();
+            setInterval(refreshValidatorChip, 15000);
         });
+
+        // Populates the ⛓ validator chip with "<active>/<total> · ep<finalized>"
+        // from the beacon REST proxy. Hidden when the beacon isn't reachable.
+        async function refreshValidatorChip() {
+            const chip = document.getElementById('validator-chip');
+            const txt  = document.getElementById('validator-chip-text');
+            if (!chip || !txt) return;
+            try {
+                const r = await fetch('/api/validator/summary');
+                const d = await r.json();
+                if (!d.success) { chip.style.display = 'none'; return; }
+                const fin = d.finality?.finalized?.epoch;
+                txt.textContent = `${d.validators.active}/${d.validators.total}` + (fin != null ? ` · ep${fin}` : '');
+                chip.style.display = '';
+            } catch { chip.style.display = 'none'; }
+        }
 
         // Show the PQ-TLS badge in the header if the page itself was
         // loaded over HTTPS. Browsers don't expose the negotiated
@@ -3819,44 +3850,116 @@
             } catch {}
         }
 
-        // submitStakingDeposit — not a key-custodial signer. Produces the
-        // exact qrl-wallet-cli command the operator runs locally with the
-        // validator key, which then POSTs the signed deposit via /api/rpc.
-        async function submitStakingDeposit() {
+        // Real on-chain submit flow (VS-2b). Three-step UI:
+        //   1. "BUILD CALL" — POST /api/staking/build-deposit-call with
+        //      the validator keypair's signed DepositData. Server returns
+        //      the ABI-encoded calldata + value + target contract.
+        //   2. Operator takes that payload to their wallet-cli to sign
+        //      (we show the exact command that produces the signed raw
+        //      tx — key material stays on the operator's host).
+        //   3. "SUBMIT TX" — POST /api/staking/submit-signed-deposit
+        //      with the signed raw tx → eth_sendRawTransaction → tx hash.
+
+        async function buildStakingDeposit() {
             const st = document.getElementById('staking-deposit-status');
             const wallet = document.getElementById('staking-deposit-wallet').value.trim();
             const amount = document.getElementById('staking-deposit-amount').value.trim();
             const pubkey = document.getElementById('staking-deposit-pubkey').value.trim();
             const wc     = document.getElementById('staking-deposit-withdrawal').value.trim();
-            if (!wallet || !amount || !pubkey || !wc) {
-                st.innerHTML = '<span style="color:var(--danger);">fill all four fields</span>';
+            const sig    = document.getElementById('staking-deposit-sig')?.value?.trim() || '';
+            const root   = document.getElementById('staking-deposit-root')?.value?.trim() || '';
+            if (!pubkey || !wc || !sig || !root) {
+                st.innerHTML = '<span style="color:var(--danger);">fill pubkey + withdrawal_credentials + signature + deposit_data_root (produced by qrl-wallet-cli validator-create)</span>';
                 return;
             }
-            const cmd = `./bin/qrl-wallet-cli.js stake-deposit \\\n` +
-                        `    --walletId ${wallet} \\\n` +
-                        `    --amount ${amount}qrl \\\n` +
-                        `    --validator-pubkey ${pubkey} \\\n` +
-                        `    --withdrawal-credentials ${wc}`;
-            st.innerHTML =
-                `<pre style="margin:0; padding:0.5rem; background:var(--panel-bg); font-size:0.65rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(cmd)}</pre>` +
-                `<div style="margin-top:0.25rem; font-size:0.65rem; color:var(--text-muted);">run this in your terminal; it signs + submits via eth_sendRawTransaction</div>`;
+            st.innerHTML = '<span style="color:var(--text-muted);">building deposit call…</span>';
+            try {
+                const r = await fetch('/api/staking/build-deposit-call', {
+                    method: 'POST',
+                    headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({
+                        pubkey, withdrawalCredentials: wc,
+                        randaoCommitment: '0x' + '00'.repeat(32),
+                        signature: sig,
+                        depositDataRoot: root,
+                        amountQrlGwei: String(BigInt(amount || '2000') * 1000000000n),
+                    }),
+                });
+                const d = await r.json();
+                if (!d.success) { st.innerHTML = `<span style="color:var(--danger);">${esc(d.error)}</span>`; return; }
+                const signCmd = `./bin/qrl-wallet-cli.js build-and-sign-tx \\\n` +
+                                `    --walletId ${wallet || '<fill-wallet>'} \\\n` +
+                                `    --to ${d.to} \\\n` +
+                                `    --value ${d.value} \\\n` +
+                                `    --data ${d.calldata.slice(0, 40)}…`;
+                st.innerHTML = `
+                    <div style="font-size:0.7rem; color:var(--text-muted);">BUILT — deposit calldata ready</div>
+                    <pre style="margin:0.25rem 0; padding:0.5rem; background:var(--panel-bg, #111); font-size:0.6rem; white-space:pre-wrap; word-break:break-all; border:1px solid var(--border); border-radius:4px; max-height:120px; overflow:auto;">to: ${esc(d.to)}
+value: ${esc(d.value)} (= ${esc(d.valueGwei)} gwei = ${(Number(BigInt(d.valueGwei))/1e9).toFixed(2)} QRL)
+selector: ${esc(d.selector)}
+calldata: ${esc(d.calldata)}</pre>
+                    <div style="font-size:0.7rem; margin-top:0.5rem;">next: sign this via your wallet-cli:</div>
+                    <pre style="margin:0.25rem 0; padding:0.5rem; background:var(--panel-bg, #111); font-size:0.6rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(signCmd)}</pre>
+                    <div style="font-size:0.7rem; margin-top:0.5rem;">paste the signed raw tx (0x-prefixed) below and click SUBMIT TX:</div>
+                    <textarea id="staking-deposit-rawtx" rows="2" style="width:100%; font-size:0.65rem; margin-top:0.25rem;" placeholder="0x02f8…"></textarea>
+                    <button class="btn btn-small" onclick="submitStakingDepositTx()" style="margin-top:0.25rem;">SUBMIT TX</button>
+                `;
+                // Cache the built payload for display.
+                window._lastDepositBuilt = d;
+            } catch (e) {
+                st.innerHTML = `<span style="color:var(--danger);">build failed: ${esc(e.message)}</span>`;
+            }
         }
 
-        async function submitStakingExit() {
-            const st = document.getElementById('staking-exit-status');
-            const wallet = document.getElementById('staking-exit-wallet').value.trim();
-            const idx    = document.getElementById('staking-exit-index').value.trim();
-            if (!wallet || idx === '') {
-                st.innerHTML = '<span style="color:var(--danger);">fill validator index and signing wallet</span>';
+        async function submitStakingDepositTx() {
+            const st = document.getElementById('staking-deposit-status');
+            const rawTx = document.getElementById('staking-deposit-rawtx').value.trim();
+            if (!/^0x[0-9a-fA-F]+$/.test(rawTx)) {
+                st.innerHTML = '<span style="color:var(--danger);">rawTx must be 0x-prefixed hex</span>';
                 return;
             }
-            const cmd = `./bin/qrl-wallet-cli.js voluntary-exit \\\n` +
-                        `    --walletId ${wallet} \\\n` +
-                        `    --validator-index ${idx} \\\n` +
-                        `    --beacon-url http://127.0.0.1:3600`;
+            try {
+                const r = await fetch('/api/staking/submit-signed-deposit', {
+                    method: 'POST',
+                    headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({ rawTx }),
+                });
+                const d = await r.json();
+                if (!d.success) {
+                    st.innerHTML = `<div style="color:var(--danger);">submit failed: ${esc(d.error)}</div>`;
+                    return;
+                }
+                st.innerHTML = `
+                    <div style="color:var(--success);">DEPOSIT SUBMITTED</div>
+                    <div style="font-size:0.7rem; margin-top:0.25rem;">tx hash:</div>
+                    <pre style="margin:0.25rem 0; padding:0.5rem; background:var(--panel-bg, #111); font-size:0.65rem; word-break:break-all;">${esc(d.txHash)}</pre>
+                    <div style="font-size:0.65rem; color:var(--text-muted);">validator should appear in /api/validator/list after the next epoch boundary.</div>
+                `;
+            } catch (e) {
+                st.innerHTML = `<span style="color:var(--danger);">submit failed: ${esc(e.message)}</span>`;
+            }
+        }
+
+        // Voluntary-exit stays non-custodial — beacon REST's
+        // /qrl/v1/beacon/pool/voluntary_exits takes a SignedVoluntaryExit
+        // SSZ blob that the validator-key owner has to produce. We only
+        // forward it. Operator pastes the signed exit message in hex.
+        async function submitStakingExit() {
+            const st = document.getElementById('staking-exit-status');
+            const idx = document.getElementById('staking-exit-index').value.trim();
+            const signedExit = document.getElementById('staking-exit-signed')?.value?.trim() || '';
+            if (idx === '' || !signedExit) {
+                st.innerHTML = '<span style="color:var(--danger);">fill validator index + signed voluntary-exit SSZ hex (produced by qrl-wallet-cli sign-exit)</span>';
+                return;
+            }
+            // Beacon REST pool/voluntary_exits does not go through the
+            // dashboard proxy (yet); we just show the curl line for now.
+            const cmd = `curl -X POST -H "Content-Type: application/octet-stream" \\\n` +
+                        `    --data-binary @<(echo -n '${signedExit.slice(0,40)}…' | xxd -r -p) \\\n` +
+                        `    http://127.0.0.1:3600/qrl/v1/beacon/pool/voluntary_exits`;
             st.innerHTML =
-                `<pre style="margin:0; padding:0.5rem; background:var(--panel-bg); font-size:0.65rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(cmd)}</pre>` +
-                `<div style="margin-top:0.25rem; font-size:0.65rem; color:var(--text-muted);">run this in your terminal; signs + POSTs to /qrl/v1/beacon/pool/voluntary_exits</div>`;
+                `<div style="font-size:0.7rem; color:var(--text-muted);">post the signed exit via:</div>` +
+                `<pre style="margin:0.25rem 0; padding:0.5rem; background:var(--panel-bg, #111); font-size:0.65rem; white-space:pre-wrap; border:1px solid var(--border); border-radius:4px;">${esc(cmd)}</pre>`;
         }
 
         // VS-3 — rewards chart. Fetches live head-state snapshot for
