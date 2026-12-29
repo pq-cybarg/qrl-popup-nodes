@@ -3688,6 +3688,83 @@
             }
         }
 
+        // Sort state for the VALIDATORS list. Click a header cell to
+        // toggle sort by that column; same key twice reverses direction.
+        // Persists across refreshes within the session.
+        window._validatorSort = window._validatorSort || { key: 'index', dir: 'asc' };
+        window._validatorRows = window._validatorRows || [];
+
+        function validatorSortBy(key) {
+            const st = window._validatorSort;
+            if (st.key === key) st.dir = st.dir === 'asc' ? 'desc' : 'asc';
+            else { st.key = key; st.dir = 'asc'; }
+            renderValidatorList(window._validatorRows, window._validatorRowsTotal);
+        }
+
+        async function copyToClipboard(text, label) {
+            try {
+                await navigator.clipboard.writeText(text);
+                // Small toast — fade out after 1.2s.
+                const t = document.createElement('div');
+                t.textContent = `${label || 'copied'}: ${text.slice(0, 20)}${text.length > 20 ? '…' : ''}`;
+                t.style.cssText = 'position:fixed;bottom:1rem;right:1rem;padding:0.4rem 0.75rem;background:var(--panel-bg,#111);border:1px solid var(--success,#4ade80);color:var(--success,#4ade80);font-size:0.7rem;z-index:9999;border-radius:4px;transition:opacity 0.3s;';
+                document.body.appendChild(t);
+                setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, 1200);
+            } catch (e) { console.warn('clipboard copy failed', e); }
+        }
+
+        function renderValidatorList(rows, total) {
+            const el = document.getElementById('validator-list-body');
+            if (!el) return;
+            if (!rows || !rows.length) {
+                el.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">no validators matching filter.</div>';
+                return;
+            }
+            const st = window._validatorSort;
+            const sorted = rows.slice().sort((a, b) => {
+                let x = a[st.key], y = b[st.key];
+                // Numeric sort for gwei-string + index columns.
+                if (st.key === 'index' || st.key.endsWith('Gwei')) {
+                    try { x = BigInt(x || '0'); y = BigInt(y || '0'); return (st.dir === 'asc' ? 1 : -1) * (x < y ? -1 : x > y ? 1 : 0); }
+                    catch {}
+                }
+                x = String(x || ''); y = String(y || '');
+                return (st.dir === 'asc' ? 1 : -1) * x.localeCompare(y);
+            });
+            const arrow = k => st.key === k ? (st.dir === 'asc' ? ' ▲' : ' ▼') : '';
+            const hdr = (key, label) =>
+                `<th style="padding:0.4rem 0.5rem; cursor:pointer; user-select:none;" onclick="validatorSortBy('${key}')" title="click to sort">${label}${arrow(key)}</th>`;
+            el.innerHTML = `
+                <table style="width:100%; border-collapse:collapse; font-size:0.72rem;">
+                    <thead><tr style="text-align:left; color:var(--text-muted); border-bottom:1px solid var(--border);">
+                        ${hdr('index','INDEX')}
+                        ${hdr('status','STATUS')}
+                        ${hdr('balanceGwei','BALANCE (QRL)')}
+                        ${hdr('effectiveBalanceGwei','EFFECTIVE (QRL)')}
+                        <th style="padding:0.4rem 0.5rem;">PUBKEY</th>
+                    </tr></thead>
+                    <tbody>${sorted.map(r => {
+                        const pk = (r.pubkey || '').replace(/^0x/, '');
+                        const pkShort = pk.length > 24 ? pk.slice(0, 16) + '…' + pk.slice(-8) : pk;
+                        const slashedChip = r.slashed ? ' <span style="color:var(--danger);">⚠ slashed</span>' : '';
+                        return `
+                            <tr style="border-bottom:1px solid var(--border);">
+                                <td style="padding:0.4rem 0.5rem; font-family:monospace;">${esc(r.index)}</td>
+                                <td style="padding:0.4rem 0.5rem; font-size:0.65rem;">${esc(r.status)}${slashedChip}</td>
+                                <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.balanceGwei)}</td>
+                                <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.effectiveBalanceGwei)}</td>
+                                <td style="padding:0.4rem 0.5rem; font-family:monospace;" title="${esc(pk)}">
+                                    <span>${esc(pkShort)}</span>
+                                    <button class="btn btn-small btn-secondary" style="margin-left:0.3rem; font-size:0.6rem; padding:0.1rem 0.3rem;" onclick="copyToClipboard('0x${esc(pk)}', 'pubkey')">COPY</button>
+                                </td>
+                            </tr>`;
+                    }).join('')}</tbody>
+                </table>
+                <div style="margin-top:0.5rem; color:var(--text-muted); font-size:0.65rem;">
+                    showing ${rows.length} of ${total} total (limit=100) · click column headers to sort
+                </div>`;
+        }
+
         async function refreshValidatorList() {
             const el = document.getElementById('validator-list-body');
             if (!el) return;
@@ -3702,36 +3779,9 @@
                     el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">${esc(d.error || 'fetch failed')}</div>`;
                     return;
                 }
-                if (!d.rows.length) {
-                    el.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 0.5rem;">no validators matching filter.</div>';
-                    return;
-                }
-                el.innerHTML = `
-                    <table style="width:100%; border-collapse:collapse; font-size:0.72rem;">
-                        <thead><tr style="text-align:left; color:var(--text-muted); border-bottom:1px solid var(--border);">
-                            <th style="padding:0.4rem 0.5rem;">INDEX</th>
-                            <th style="padding:0.4rem 0.5rem;">STATUS</th>
-                            <th style="padding:0.4rem 0.5rem;">BALANCE (QRL)</th>
-                            <th style="padding:0.4rem 0.5rem;">EFFECTIVE (QRL)</th>
-                            <th style="padding:0.4rem 0.5rem;">PUBKEY</th>
-                        </tr></thead>
-                        <tbody>${d.rows.map(r => {
-                            const pk = (r.pubkey || '').replace(/^0x/, '');
-                            const pkShort = pk.length > 24 ? pk.slice(0, 16) + '…' + pk.slice(-8) : pk;
-                            const slashedChip = r.slashed ? ' <span style="color:var(--danger);">⚠ slashed</span>' : '';
-                            return `
-                                <tr style="border-bottom:1px solid var(--border);">
-                                    <td style="padding:0.4rem 0.5rem; font-family:monospace;">${esc(r.index)}</td>
-                                    <td style="padding:0.4rem 0.5rem; font-size:0.65rem;">${esc(r.status)}${slashedChip}</td>
-                                    <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.balanceGwei)}</td>
-                                    <td style="padding:0.4rem 0.5rem;">${gweiToQrl(r.effectiveBalanceGwei)}</td>
-                                    <td style="padding:0.4rem 0.5rem; font-family:monospace;" title="${esc(pk)}">${esc(pkShort)}</td>
-                                </tr>`;
-                        }).join('')}</tbody>
-                    </table>
-                    <div style="margin-top:0.5rem; color:var(--text-muted); font-size:0.65rem;">
-                        showing ${d.rows.length} of ${d.total} total (limit=100)
-                    </div>`;
+                window._validatorRows = d.rows;
+                window._validatorRowsTotal = d.total;
+                renderValidatorList(d.rows, d.total);
             } catch (e) {
                 el.innerHTML = `<div style="color: var(--danger); padding: 0.5rem;">fetch failed: ${esc(e.message)}</div>`;
             }
@@ -3994,28 +4044,70 @@ calldata: ${esc(d.calldata)}</pre>
                 const pts = (histR.epochs || []).filter(e => e.balanceGwei != null);
                 let sparkline = '';
                 if (pts.length >= 2) {
-                    const W = 520, H = 120, pad = 10;
+                    const W = 620, H = 180, padL = 56, padR = 12, padT = 14, padB = 28;
+                    const plotW = W - padL - padR, plotH = H - padT - padB;
                     const deltas = pts.map(p => {
                         try { return Number(BigInt(p.balanceGwei) - BigInt(p.effectiveBalanceGwei || '0')) / 1e9; }
                         catch { return 0; }
                     });
                     const minD = Math.min(...deltas, 0);
                     const maxD = Math.max(...deltas, 0.0001);
-                    const xs = pts.map((p, i) => pad + (i / Math.max(1, pts.length - 1)) * (W - 2 * pad));
-                    const ys = deltas.map(d => H - pad - ((d - minD) / (maxD - minD || 1)) * (H - 2 * pad));
+                    const xs = pts.map((p, i) => padL + (i / Math.max(1, pts.length - 1)) * plotW);
+                    const ys = deltas.map(d => padT + plotH - ((d - minD) / (maxD - minD || 1)) * plotH);
                     const path = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ');
-                    const zero = H - pad - ((0 - minD) / (maxD - minD || 1)) * (H - 2 * pad);
+                    const zeroY = padT + plotH - ((0 - minD) / (maxD - minD || 1)) * plotH;
+                    // Three Y labels — min, zero, max — with QRL units.
+                    const fmt = v => v.toFixed(4);
+                    const ylabels = [
+                        { y: padT, v: maxD, label: fmt(maxD) },
+                        { y: zeroY, v: 0, label: '0' },
+                        { y: padT + plotH, v: minD, label: fmt(minD) },
+                    ];
+                    // Two X labels — first/last epoch — plus midpoint if ≥5 samples.
+                    const xlabels = [];
+                    xlabels.push({ x: xs[0], label: 'ep ' + pts[0].epoch });
+                    if (pts.length >= 5) {
+                        const m = Math.floor(pts.length / 2);
+                        xlabels.push({ x: xs[m], label: 'ep ' + pts[m].epoch });
+                    }
+                    xlabels.push({ x: xs[xs.length - 1], label: 'ep ' + pts[pts.length - 1].epoch });
+                    // Hover points — invisible wide circles for easier mouse targeting.
+                    const hovers = pts.map((p, i) => {
+                        const bal = (Number(BigInt(p.balanceGwei || '0')) / 1e9).toFixed(4);
+                        const eff = (Number(BigInt(p.effectiveBalanceGwei || '0')) / 1e9).toFixed(4);
+                        const d = deltas[i].toFixed(4);
+                        return `<circle cx="${xs[i].toFixed(1)}" cy="${ys[i].toFixed(1)}" r="8" fill="transparent" stroke="transparent" style="pointer-events:all;"><title>epoch ${p.epoch} · slot ${p.slot}
+balance ${bal} QRL
+effective ${eff} QRL
+delta ${d >= 0 ? '+' : ''}${d} QRL
+${p.status || ''}</title></circle>`;
+                    }).join('');
                     sparkline = `
                         <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:${W}px; height:${H}px; margin-top:0.75rem; display:block;">
-                            <line x1="${pad}" x2="${W - pad}" y1="${zero.toFixed(1)}" y2="${zero.toFixed(1)}"
-                                stroke="var(--text-muted)" stroke-opacity="0.3" stroke-dasharray="3,3" />
+                            <!-- Y axis grid + labels -->
+                            ${ylabels.map(l => `
+                                <line x1="${padL}" x2="${W - padR}" y1="${l.y.toFixed(1)}" y2="${l.y.toFixed(1)}"
+                                    stroke="var(--text-muted)" stroke-opacity="${l.v === 0 ? '0.4' : '0.15'}" ${l.v === 0 ? 'stroke-dasharray="3,3"' : ''} />
+                                <text x="${padL - 6}" y="${(l.y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="ui-monospace,monospace">${l.label}</text>
+                            `).join('')}
+                            <!-- Y axis unit label (rotated) -->
+                            <text x="12" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="9" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})">reward delta (QRL)</text>
+                            <!-- X axis baseline -->
+                            <line x1="${padL}" x2="${W - padR}" y1="${(padT + plotH).toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="var(--text-muted)" stroke-opacity="0.3" />
+                            <!-- X tick labels -->
+                            ${xlabels.map(l => `
+                                <text x="${l.x.toFixed(1)}" y="${(padT + plotH + 16).toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="ui-monospace,monospace">${l.label}</text>
+                            `).join('')}
+                            <!-- Reward curve -->
                             <path d="${path}" fill="none" stroke="var(--primary, #4ade80)" stroke-width="1.8" />
                             ${xs.map((x, i) => `<circle cx="${x.toFixed(1)}" cy="${ys[i].toFixed(1)}" r="2.2" fill="var(--primary, #4ade80)" />`).join('')}
+                            <!-- Invisible hover targets (SVG <title> renders native browser tooltip on hover) -->
+                            ${hovers}
                         </svg>
                         <div style="display:flex; justify-content:space-between; font-size:0.65rem; color:var(--text-muted); margin-top:0.25rem;">
-                            <span>epoch ${esc(pts[0].epoch)}</span>
-                            <span>${pts.length} samples · ${histR.pollIntervalMs/1000}s poll · cap ${histR.cap} epochs</span>
-                            <span>epoch ${esc(pts[pts.length-1].epoch)}</span>
+                            <span>oldest: epoch ${esc(pts[0].epoch)}</span>
+                            <span>${pts.length} samples · ${histR.pollIntervalMs/1000}s poll · cap ${histR.cap} epochs · hover points for details</span>
+                            <span>newest: epoch ${esc(pts[pts.length-1].epoch)}</span>
                         </div>`;
                 } else {
                     sparkline = `<div style="margin-top:0.75rem; font-size:0.65rem; color:var(--text-muted);">
