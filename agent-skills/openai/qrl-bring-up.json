@@ -1,0 +1,24 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_bring_up",
+    "description": "Bring up a popup-node stack via docker compose with the right overlay set. Three stacks ship: qrl-popup (chainId 32333), l2-rescue (32334), l2-moscow (32335). Each selects a combination of overlays \u2014 base + docker-sock + tls + hardened + seccomp + podman. When to use: After qrl-configure + qrl-build, operator wants a running stack. Switching overlays (e.g. adding hardened + seccomp). Bringing up a sibling L2 stack.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "QRL_DATA_DIR": {
+          "type": "string",
+          "description": "`./data`, `./data-l2-rescue`, or `./data-l2-moscow`. Isolates the stack's bind-mounted chain state."
+        },
+        "QRL_CHAIN_ID": {
+          "type": "string",
+          "description": "must match the stack's genesis template."
+        }
+      },
+      "required": [
+        "QRL_DATA_DIR",
+        "QRL_CHAIN_ID"
+      ]
+    }
+  }
+}

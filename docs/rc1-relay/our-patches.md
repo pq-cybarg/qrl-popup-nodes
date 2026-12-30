@@ -10,11 +10,11 @@ Produced 2026-12-21 for RC1-A. Confirmed via
 
 ```
 2c8cf1b6 go.mod: replace go-qrl with local ../go-qrl checkout
-72384b3c qrl-testing-branch: initial-sync — skip empty-prefix slots on interop devnets
-e066613e qrl-testing-branch: interop devnet — fix genesis-optimistic deadlock + treat deposit-contract EVM errors as soft
+72384b3c cybarg-testing: initial-sync — skip empty-prefix slots on interop devnets
+e066613e cybarg-testing: interop devnet — fix genesis-optimistic deadlock + treat deposit-contract EVM errors as soft
 ```
 
-Three survivors. The original 4 qrl-testing-branch commits for 64-byte
+Three survivors. The original 4 cybarg-testing commits for 64-byte
 address migration (`ba0ef3e0`, `ae6dc7fe`, `8c07ba32`, `5612e3de`) were
 already superseded by upstream PR #63 per the plan-file analysis and
 no longer appear on HEAD. The replacement commit `b1aae8a1` (full

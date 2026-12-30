@@ -5,7 +5,7 @@
 # Build:
 #   docker build \
 #     -f docker/popup-node/Dockerfile.beacon \
-#     -t qrl-beacon:qrl-testing-branch .
+#     -t qrl-beacon:cybarg-testing .
 
 # Base images pinned by digest — refresh via docker/refresh-base-digests.sh.
 # See docker/BASE-IMAGE-DIGESTS.md for the "why" (supply-chain).

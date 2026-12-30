@@ -1,0 +1,12 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_tls",
+    "description": "Three-tier TLS strategy for popup-node control planes. Browser tier (:8080 Ed25519 + X25519MLKEM768), full-PQ tier (:8443 ML-DSA-87 + X25519MLKEM768), optional MTC tier (future). Includes local CA setup, mTLS client cert issuance, Chrome SPKI-pin launcher. When to use: Operator wants a green padlock in Chrome/Brave/Safari/Firefox for the dashboard. Wants full post-quantum handshake (openssl 3.5+ client). Needs client-cert-gated mutating API calls. Issuing operator certs. Rotating the local CA.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  }
+}

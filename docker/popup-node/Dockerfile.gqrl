@@ -98,6 +98,18 @@ RUN mkdir -p /opt/qrl/bin /opt/qrl/data /opt/qrl/keystore /opt/qrl/config \
 
 COPY --from=builder --chown=1000:1000 /out/gqrl /opt/qrl/bin/gqrl
 
+# gqrl wrapper — clears any stale LOCK / FLOCK files from a previous
+# container's bind-mounted datadir before exec'ing the real binary.
+# Rationale: Docker Desktop's bind-mounts on macOS (virtiofs) don't
+# always propagate flock() release across the VM boundary, so a
+# clean container exit can leave LOCK files behind that make the
+# next boot fail with "datadir already used by another process".
+# This runs as uid 1000 in the container, so it can only touch
+# /opt/qrl/data (the mounted datadir). The real gqrl pid is replaced
+# via exec so tini's signal propagation still works.
+RUN printf '#!/bin/sh\nfind /opt/qrl/data -type f \\( -name LOCK -o -name FLOCK \\) -delete 2>/dev/null\nexec /opt/qrl/bin/gqrl "$@"\n' > /opt/qrl/bin/gqrl-with-lock-clean \
+    && chmod +x /opt/qrl/bin/gqrl-with-lock-clean
+
 # Drop setuid/setgid bits from every file. Belt-and-suspenders — nothing
 # we install should have them, but a bad base image or a build-tool
 # artifact could sneak one in.
@@ -117,7 +129,7 @@ EXPOSE 9545 9645 9551 31303/tcp 31303/udp
 # stop gqrl. tini also disables core dumps (no need for a separate
 # RLIMIT_CORE — the compose file also sets ulimits.core.hard=0).
 # `-g` propagates signals to the whole process group.
-ENTRYPOINT ["/sbin/tini", "-g", "--", "/opt/qrl/bin/gqrl"]
+ENTRYPOINT ["/sbin/tini", "-g", "--", "/opt/qrl/bin/gqrl-with-lock-clean"]
 
 # Sensible localnet defaults; override with `docker run ... <flags>` or a
 # compose command:. Data dir and keystore are on the volume tree so a

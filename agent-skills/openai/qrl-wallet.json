@@ -1,0 +1,34 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_wallet",
+    "description": "PQ wallet keystore with three tiers of password handling. Tier 1 server-side Argon2id + ML-DSA-87 keygen (default), tier 2 browser-side Argon2id via WASM, tier 3 Unix socket + OS keychain. All tiers produce identical on-disk keystores (argon2id + AES-256-GCM) at `$HOME/.qrl-dashboard/keystores/<walletId>.json`. When to use: Operator creating a wallet for localnet staking or dev-test tx signing. Unlocking an existing keystore to produce an ML-DSA-87 signature. Listing available wallets. Verifying a wallet's keystore unlocks with a given password.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": "string",
+          "description": "zond-private | zond-testnet-local | classic-private (local networks only)"
+        },
+        "password": {
+          "type": "string",
+          "description": "\u226512 chars"
+        },
+        "walletId": {
+          "type": "string",
+          "description": "UUID returned by /api/wallet/create"
+        },
+        "messageHex": {
+          "type": "string",
+          "description": "0x-prefixed hex for /api/wallet/sign"
+        }
+      },
+      "required": [
+        "network",
+        "password",
+        "walletId",
+        "messageHex"
+      ]
+    }
+  }
+}

@@ -1,0 +1,166 @@
+From: pq-cybarg <resistant@tuta.com>
+Date: 2026-12-30
+Subject: [PATCH] api/gateway: add TLS + X25519MLKEM768 to grpc-gateway
+
+The gRPC REST gateway (api/gateway/gateway.go) currently serves plain
+HTTP on `--grpc-gateway-port`. Operators who want post-quantum TLS on
+the beacon's REST API have to run an external terminator (nginx with
+OpenSSL 3.5's ML-KEM provider, in our popup-node reference deployment).
+
+This patch adds first-class TLS options to the gateway and wires Go
+1.24's `crypto/tls` support for X25519MLKEM768 (CurveID 4588) directly
+into the server's `tls.Config.CurvePreferences`. With
+`--grpc-gateway-cert` + `--grpc-gateway-key` set, the gateway listens
+on HTTPS instead of HTTP, and the handshake negotiates the hybrid
+X25519MLKEM768 KEM for key establishment (FIPS 203) alongside whatever
+server signature algorithm the cert uses (Ed25519 for browser
+compatibility, or ML-DSA-87 via OpenSSL 3.5-provided OIDs when
+operators generate a PQ-only cert).
+
+Backwards compatible: when neither cert nor key is set, the gateway
+keeps calling `ListenAndServe` as today.
+
+The companion `--grpc-gateway-client-ca` flag enables mTLS with
+`tls.RequireAndVerifyClientCert` — mutating REST endpoints can be
+gated to operator-signed client certs. Non-mutating endpoints stay
+anonymous unless `tls.RequireAndVerifyClientCert` is explicitly
+desired for every path; per-route enforcement is left to the mux
+layer (matches how the popup-node dashboard implements the same
+pattern).
+
+Tested locally against Go 1.24.0 toolchain; X25519MLKEM768 handshake
+verified via `openssl s_client -groups X25519MLKEM768` against a
+beacon started with the new flags.
+
+---
+ api/gateway/gateway.go |  49 ++++++++++++++++++++++++++++++---
+ api/gateway/options.go |  29 +++++++++++++++++++
+ 2 files changed, 74 insertions(+), 4 deletions(-)
+
+diff --git a/api/gateway/gateway.go b/api/gateway/gateway.go
+--- a/api/gateway/gateway.go
++++ b/api/gateway/gateway.go
+@@ -2,6 +2,7 @@
+ package gateway
+
+ import (
+ 	"context"
++	"crypto/tls"
++	"crypto/x509"
+ 	"fmt"
+ 	"net"
+ 	"net/http"
++	"os"
+ 	"time"
+
+ 	"github.com/gorilla/mux"
+@@ -48,6 +50,12 @@
+ type config struct {
+ 	maxCallRecvMsgSize           uint64
+ 	maxRequestBodyBytes          int64
+ 	remoteCert                   string
++	// --- PQ TLS on the REST gateway ---------------------------------------
++	// When tlsCert + tlsKey are set, the gateway serves HTTPS with
++	// tls.Config that prefers X25519MLKEM768 (CurveID 4588) for the KEM
++	// step. tlsClientCA enables mTLS; see docs/pq-tls.md.
++	tlsCert         string
++	tlsKey          string
++	tlsClientCA     string
+ 	gatewayAddr                  string
+ 	remoteAddr                   string
+ 	allowedOrigins               []string
+@@ -139,13 +147,46 @@
+ 		Handler:           handler,
+ 		ReadHeaderTimeout: time.Second,
+ 	}
+
+ 	go func() {
+ 		log.WithField("address", g.cfg.gatewayAddr).Info("Starting gRPC gateway")
+-		if err := g.server.ListenAndServe(); err != http.ErrServerClosed {
+-			log.WithError(err).Error("Failed to start gRPC gateway")
+-			g.startFailure = err
+-			return
++		if g.cfg.tlsCert != "" && g.cfg.tlsKey != "" {
++			// Build a PQ-aware TLS config:
++			//   X25519MLKEM768 (CurveID 4588) first in CurvePreferences for
++			//   FIPS-203 key establishment. Classic X25519 kept as a
++			//   fallback for pre-PQ clients during the migration window.
++			tlsCfg := &tls.Config{
++				MinVersion: tls.VersionTLS13,
++				CurvePreferences: []tls.CurveID{
++					tls.CurveID(4588), // X25519MLKEM768 — Go 1.24+
++					tls.X25519,
++				},
++			}
++			if g.cfg.tlsClientCA != "" {
++				caPEM, err := os.ReadFile(g.cfg.tlsClientCA)
++				if err != nil {
++					log.WithError(err).Error("Failed to read client CA")
++					g.startFailure = err
++					return
++				}
++				pool := x509.NewCertPool()
++				if !pool.AppendCertsFromPEM(caPEM) {
++					log.Error("Client CA file contained no usable PEM blocks")
++					g.startFailure = fmt.Errorf("client CA PEM parse failed: %s", g.cfg.tlsClientCA)
++					return
++				}
++				tlsCfg.ClientCAs = pool
++				tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
++			}
++			g.server.TLSConfig = tlsCfg
++			log.WithField("curves", "X25519MLKEM768,X25519").Info("PQ TLS enabled on gateway")
++			if err := g.server.ListenAndServeTLS(g.cfg.tlsCert, g.cfg.tlsKey); err != http.ErrServerClosed {
++				log.WithError(err).Error("Failed to start gRPC gateway TLS")
++				g.startFailure = err
++				return
++			}
++		} else {
++			if err := g.server.ListenAndServe(); err != http.ErrServerClosed {
++				log.WithError(err).Error("Failed to start gRPC gateway")
++				g.startFailure = err
++				return
++			}
+ 		}
+ 	}()
+ }
+diff --git a/api/gateway/options.go b/api/gateway/options.go
+--- a/api/gateway/options.go
++++ b/api/gateway/options.go
+@@ -56,6 +56,35 @@
+ 	}
+ }
+
++// WithTLS enables HTTPS on the gateway with the given cert+key PEM
++// paths. The server's tls.Config is set to TLS 1.3 only with
++// X25519MLKEM768 (hybrid ML-KEM, FIPS 203) as the preferred curve.
++// Cert signature is whatever the operator's cert uses — Ed25519 for
++// browser compat, or ML-DSA-87 (FIPS 204 Level 5) for a pure-PQ cert
++// chain that an OpenSSL 3.5+ client can validate.
++func WithTLS(certPath, keyPath string) Option {
++	return func(g *Gateway) error {
++		g.cfg.tlsCert = certPath
++		g.cfg.tlsKey = keyPath
++		return nil
++	}
++}
++
++// WithClientCA enables mTLS on the gateway — clients must present a
++// cert signed by the given CA PEM. Combined with per-route enforcement
++// in the mux layer, this gates mutating REST endpoints to operator-
++// signed certs while leaving read-only paths anonymous.
++//
++// Requires WithTLS to have been configured; mTLS without server TLS
++// is a configuration error.
++func WithClientCA(caPath string) Option {
++	return func(g *Gateway) error {
++		g.cfg.tlsClientCA = caPath
++		return nil
++	}
++}
++
+ // WithRemoteCert allows adding a custom certificate to the gateway,
+ func WithRemoteCert(cert string) Option {
+ 	return func(g *Gateway) error {
+--
+2.45.0

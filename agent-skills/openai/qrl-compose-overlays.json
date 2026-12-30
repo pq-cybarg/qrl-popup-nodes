@@ -1,0 +1,12 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_compose_overlays",
+    "description": "Six composable docker-compose overlays layer on top of the base. Pick a subset to hit the security/TLS/runtime posture you want. Compose merges per-service: last-overlay-wins for scalars, append for lists, merge for maps. When to use: Operator wants a different security posture than the default. Switching from docker to rootless podman. Adding/removing TLS. Debugging whether a flag came from the base or an overlay.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  }
+}

@@ -92,6 +92,31 @@ grep -rnE 'sha256|SHA-256|SHA256|sha-256' \
 #  (c) a hashLabel string literal (not an actual crypto call)
 ```
 
+## CNSA 2.0 transition mechanics — what NSA actually says
+
+CNSA 2.0 mandates which **algorithms** must be used by what dates
+but leaves the **transition mechanics** (dual-cert chains, hybrid
+handshakes, flag-on/flag-off rollout) largely under-specified. The
+relevant NSA + NIST documents:
+
+| Document | Says about cert-signature hashing |
+|---|---|
+| **CNSA 2.0 Suite** (CNSS Advisory Memo 06-22, updated 2024) | Approved cert-sig path is **ML-DSA** (FIPS 204) or **SLH-DSA** (FIPS 205). Both hash internally via SHAKE-256 (SHA3 extendable-output function). SHA3-{256,384,512} are approved as *hash primitives* but not called out as cert-sig algorithms themselves. **SHA3-signed certs are NOT required by CNSA 2.0** — the migration skips SHA3-as-cert-sig and goes direct to ML-DSA. |
+| **CNSA 2.0 Transition Timeline** (2024 NSA update) | Software/firmware signing: CNSA 2.0 exclusive by **2027**. Networking security (TLS): by **2033**. Everything else: by **2035**. Transition mechanics left to the ecosystem. |
+| **NSA CPQCP** (Commercial Post-Quantum Cryptography Protection) | Endorses **hybrid KEX** (X25519 + ML-KEM) and **dual-signing** (classical + PQ cert in the same chain) as the transition pattern. No prescriptive hash algorithm specified at the cert-signature layer beyond "use ML-DSA or SLH-DSA". |
+| **NIST SP 800-208** | Stateful hash-based signatures (XMSS, LMS) for firmware. Not applicable to web PKI. |
+| **NIST SP 800-57 Rev. 5 + SP 800-131A Rev. 2** | SHA3 is approved for general hashing. Permissive — does not require SHA3 over SHA-384/512 at the CA/Browser Forum baseline profile level. |
+
+**Operator takeaway**: our posture matches CNSA 2.0 — hybrid KEX
+(X25519MLKEM768) on both tiers, Ed25519 cert-sig as the transitional
+classical half of the dual-sign pattern (tier 1 `:8080`), ML-DSA-87
+as the target PQ half (tier 2 `:8443`). Release signing on SHA3-384
+is approved by CNSA 2.0 as a hash primitive — not required as a
+cert-sig hash, but there's no reason not to use it in release
+pipelines where no browser compatibility constraint applies. See
+`docs/pq-browser-roadmap.md` for the transition timeline on the
+browser side.
+
 ## When this doc goes stale
 
 Revisit when any of the following happens:

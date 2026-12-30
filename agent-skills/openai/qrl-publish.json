@@ -1,0 +1,19 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_publish",
+    "description": "Sync the publication-eligible subset of the repo to pq-cybarg/qrl-popup-nodes on GitHub. Scrubs identifying strings (OS usernames, maintainer names, pre-RC1 OPSEC-leak genesis alloc). Opsec audit refuses to push on leak. Maintainer-only tool. When to use: Shipping a new version to the public remote after local commits land. Dry-run audit before a sensitive release. NOT called by regular operators \u2014 this is maintainer scope.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "QRL_PUBLISH_EXTRA_PATTERNS": {
+          "type": "string",
+          "description": "space-separated extra scrub patterns beyond the baseline"
+        }
+      },
+      "required": [
+        "QRL_PUBLISH_EXTRA_PATTERNS"
+      ]
+    }
+  }
+}

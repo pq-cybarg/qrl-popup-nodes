@@ -1,0 +1,34 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_validator",
+    "description": "Beacon REST proxy slice \u2014 validator summary, paginated list with sort/filter, proposer+attester duties per epoch, local-keystore enumeration, and a 64-epoch rolling history ring buffer for reward deltas. When to use: Rendering the VALIDATORS or REWARDS tabs. Verifying all validators are active after bring-up. Checking who's supposed to propose in the current epoch. Enumerating keystores under docker/data/dashboard-home/. Pulling per-validator effective-balance history for charting.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": "string",
+          "description": "`zond-private` (default), or any configured network with a beacon REST URL."
+        },
+        "status": {
+          "type": "string",
+          "description": "optional validator status filter (e.g. `active_ongoing`, `pending_initialized`)."
+        },
+        "epoch": {
+          "type": "string",
+          "description": "optional; derived from head slot \u00f7 32 when omitted."
+        },
+        "indices": {
+          "type": "string",
+          "description": "comma-separated validator indices for attester-duty queries."
+        }
+      },
+      "required": [
+        "network",
+        "status",
+        "epoch",
+        "indices"
+      ]
+    }
+  }
+}

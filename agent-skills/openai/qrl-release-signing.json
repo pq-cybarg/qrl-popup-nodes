@@ -1,0 +1,23 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_release_signing",
+    "description": "Build + sign + verify docker-image releases with ML-DSA-87 (FIPS 204 Level 5). Produces two signed manifests \u2014 SHA3-384SUMS.txt (primary, CNSA 2.0 approved) and SHA256SUMS.txt (legacy for pre-RC1 consumers). Each manifest independently signed by the same ML-DSA-87 key. When to use: Producing a tagged release of popup-node images. Verifying a received release before `docker load`. Auditing CNSA 2.0 hash compliance. Checking release authenticity against a pinned public key.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "SEED_HEX": {
+          "type": "string",
+          "description": "96 hex chars for dev signing. Alternative \u2014 QRL_WALLET_ID for wallet-cli signing."
+        },
+        "OUT_DIR": {
+          "type": "string",
+          "description": "default docker/out/"
+        }
+      },
+      "required": [
+        "SEED_HEX"
+      ]
+    }
+  }
+}

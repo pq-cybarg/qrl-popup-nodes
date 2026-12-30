@@ -1,0 +1,19 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_variants",
+    "description": "Three variant trees share the dashboard + beacon but ship different gqrl execution clients with distinct precompile sets. standard (chainId 32333, QIP #46 canonical), rescue-edition (32334, adds 0x20 Rescue-Prime + 0x21 STARK verifier + 0x1f mldsa87-with-addr), moscow-chill (32335, keccak-512 block hash + alt consensus). When to use: Operator wants to switch what the primary stack runs. Comparing precompile behavior across variants. Testing a variant's new opcode or gas schedule. Cloning producing state from one variant to another via snapshot fork.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "variant": {
+          "type": "string",
+          "description": "one of `standard`, `rescue-edition`, `moscow-chill`"
+        }
+      },
+      "required": [
+        "variant"
+      ]
+    }
+  }
+}

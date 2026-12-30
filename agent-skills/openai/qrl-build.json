@@ -1,0 +1,19 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_build",
+    "description": "Build the four popup-node docker images (gqrl, beacon, validator, dashboard) from source. Variant-aware \u2014 gqrl is built against `qrl-2.0/upstream/go-qrl` for standard, or `qrl-2.0/variants/{rescue-edition,moscow-chill}` for the sibling L2s. After building, the gqrl image must be tagged `qrl-gqrl:$QRL_VARIANT` since that's what the compose file references. When to use: First-time build after a fresh clone. Source changed in status-server.js / dashboard-v2.html / lib/. Variant source changed under qrl-2.0/variants/. Base image digest refresh. CI reproducibility check.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "QRL_VARIANT_PATH": {
+          "type": "string",
+          "description": "one of `qrl-2.0/upstream/go-qrl`, `qrl-2.0/variants/rescue-edition`, `qrl-2.0/variants/moscow-chill`. Required for `qrl-gqrl:*` tags; other images don't take it."
+        }
+      },
+      "required": [
+        "QRL_VARIANT_PATH"
+      ]
+    }
+  }
+}

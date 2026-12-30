@@ -1,0 +1,25 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_configure",
+    "description": "One-time wizard that generates docker/.env, jwtsecrets, and the per-node bind-mount data dirs for a fresh popup-node clone. Run once before the first `docker compose up`, and again any time you want to switch variant or chainId. When to use: Fresh clone of qrl-popup-nodes. Operator needs the .env + jwtsecrets + data dirs created. OR switching between standard / rescue-edition / moscow-chill variants. OR regenerating after a destructive full-reset.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "QRL_VARIANT": {
+          "type": "string",
+          "description": "one of `standard`, `rescue-edition`, `moscow-chill`. Default `standard`."
+        },
+        "QRL_CHAIN_ID": {
+          "type": "string",
+          "description": "must match the variant's genesis template (32333/32334/32335)."
+        },
+        "QRL_DATA_DIR": {
+          "type": "string",
+          "description": "bind-mount target. Default `./data`. Set `./data-l2-rescue` or `./data-l2-moscow` for isolated variant stacks."
+        }
+      },
+      "required": []
+    }
+  }
+}

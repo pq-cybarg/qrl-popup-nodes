@@ -1,0 +1,49 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_staking",
+    "description": "Non-custodial deposit flow for new validators and voluntary-exit submission. The dashboard produces ABI-encoded calldata for the deposit contract's `deposit(bytes,bytes,bytes,bytes,bytes32)` \u2014 operator signs the raw tx locally with their funding wallet and submits the signed hex back through the proxy. When to use: Operator has a validator keypair (pubkey + withdrawal_credentials + DepositData signature + deposit_data_root) and wants to submit a new validator deposit. Operator wants to voluntary-exit an existing validator.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pubkey": {
+          "type": "string",
+          "description": "0x + 5184 hex (ML-DSA-87 validator pubkey, 2592 bytes)"
+        },
+        "withdrawalCredentials": {
+          "type": "string",
+          "description": "0x02-prefix + 62 hex (QRL-style withdrawal creds)"
+        },
+        "randaoCommitment": {
+          "type": "string",
+          "description": "0x + 64 hex (bytes32)"
+        },
+        "signature": {
+          "type": "string",
+          "description": "0x + 9190 hex (ML-DSA-87 DepositData signature)"
+        },
+        "depositDataRoot": {
+          "type": "string",
+          "description": "0x + 64 hex (SSZ hash tree root of DepositData)"
+        },
+        "amountQrlGwei": {
+          "type": "string",
+          "description": "string decimal, min `2000000000000` (= 2000 QRL)"
+        },
+        "rawTx": {
+          "type": "string",
+          "description": "0x-prefixed hex of the operator-signed EIP-1559 tx targeting the deposit contract"
+        }
+      },
+      "required": [
+        "pubkey",
+        "withdrawalCredentials",
+        "randaoCommitment",
+        "signature",
+        "depositDataRoot",
+        "amountQrlGwei",
+        "rawTx"
+      ]
+    }
+  }
+}

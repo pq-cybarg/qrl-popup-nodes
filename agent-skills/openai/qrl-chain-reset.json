@@ -1,0 +1,19 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_chain_reset",
+    "description": "DESTRUCTIVE. Wipes chain state across one or all three stacks, regenerates genesis, re-inits gqrl chaindata, brings everything back up. Keystores under docker/data/dashboard-home/ survive. Use when a chain is stuck (fork divergence, \"Too deep reorg\", Pebble LOCK race) OR after a variant/chainId change. When to use: Chain stuck in \"Too deep reorg\" after a dashboard recreate. Switching variant/chainId mid-chain (genesis hash mismatch). Pebble LOCK persisting across container restarts. Clean slate for a repeatable test.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "`qrl-popup` (default), `l2-rescue`, `l2-moscow`, or `all`"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  }
+}

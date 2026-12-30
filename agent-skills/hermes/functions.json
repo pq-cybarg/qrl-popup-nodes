@@ -1,0 +1,330 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_bring_up",
+      "description": "Bring up a popup-node stack via docker compose with the right overlay set. Three stacks ship: qrl-popup (chainId 32333), l2-rescue (32334), l2-moscow (32335). Each selects a combination of overlays \u2014 base + docker-sock + tls + hardened + seccomp + podman.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "QRL_DATA_DIR": {
+            "type": "string",
+            "description": "`./data`, `./data-l2-rescue`, or `./data-l2-moscow`. Isolates the stack's bind-mounted chain state."
+          },
+          "QRL_CHAIN_ID": {
+            "type": "string",
+            "description": "must match the stack's genesis template."
+          }
+        },
+        "required": [
+          "QRL_DATA_DIR",
+          "QRL_CHAIN_ID"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_build",
+      "description": "Build the four popup-node docker images (gqrl, beacon, validator, dashboard) from source. Variant-aware \u2014 gqrl is built against `qrl-2.0/upstream/go-qrl` for standard, or `qrl-2.0/variants/{rescue-edition,moscow-chill}` for the sibling L2s. After building, the gqrl image must be tagged `qrl-gqrl:$QRL_VARIANT` since that's what the compose file references.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "QRL_VARIANT_PATH": {
+            "type": "string",
+            "description": "one of `qrl-2.0/upstream/go-qrl`, `qrl-2.0/variants/rescue-edition`, `qrl-2.0/variants/moscow-chill`. Required for `qrl-gqrl:*` tags; other images don't take it."
+          }
+        },
+        "required": [
+          "QRL_VARIANT_PATH"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_chain_reset",
+      "description": "DESTRUCTIVE. Wipes chain state across one or all three stacks, regenerates genesis, re-inits gqrl chaindata, brings everything back up. Keystores under docker/data/dashboard-home/ survive. Use when a chain is stuck (fork divergence, \"Too deep reorg\", Pebble LOCK race) OR after a variant/chainId change.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "`qrl-popup` (default), `l2-rescue`, `l2-moscow`, or `all`"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_compose_overlays",
+      "description": "Six composable docker-compose overlays layer on top of the base. Pick a subset to hit the security/TLS/runtime posture you want. Compose merges per-service: last-overlay-wins for scalars, append for lists, merge for maps.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_configure",
+      "description": "One-time wizard that generates docker/.env, jwtsecrets, and the per-node bind-mount data dirs for a fresh popup-node clone. Run once before the first `docker compose up`, and again any time you want to switch variant or chainId.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "QRL_VARIANT": {
+            "type": "string",
+            "description": "one of `standard`, `rescue-edition`, `moscow-chill`. Default `standard`."
+          },
+          "QRL_CHAIN_ID": {
+            "type": "string",
+            "description": "must match the variant's genesis template (32333/32334/32335)."
+          },
+          "QRL_DATA_DIR": {
+            "type": "string",
+            "description": "bind-mount target. Default `./data`. Set `./data-l2-rescue` or `./data-l2-moscow` for isolated variant stacks."
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_publish",
+      "description": "Sync the publication-eligible subset of the repo to pq-cybarg/qrl-popup-nodes on GitHub. Scrubs identifying strings (OS usernames, maintainer names, pre-RC1 OPSEC-leak genesis alloc). Opsec audit refuses to push on leak. Maintainer-only tool.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "QRL_PUBLISH_EXTRA_PATTERNS": {
+            "type": "string",
+            "description": "space-separated extra scrub patterns beyond the baseline"
+          }
+        },
+        "required": [
+          "QRL_PUBLISH_EXTRA_PATTERNS"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_release_signing",
+      "description": "Build + sign + verify docker-image releases with ML-DSA-87 (FIPS 204 Level 5). Produces two signed manifests \u2014 SHA3-384SUMS.txt (primary, CNSA 2.0 approved) and SHA256SUMS.txt (legacy for pre-RC1 consumers). Each manifest independently signed by the same ML-DSA-87 key.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "SEED_HEX": {
+            "type": "string",
+            "description": "96 hex chars for dev signing. Alternative \u2014 QRL_WALLET_ID for wallet-cli signing."
+          },
+          "OUT_DIR": {
+            "type": "string",
+            "description": "default docker/out/"
+          }
+        },
+        "required": [
+          "SEED_HEX"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_snapshots",
+      "description": "Compose-aware chain-snapshot tool. Pauses the stack, snapshots all bind-mounted chain state + named volumes into a single tarball under docker/snapshots/, un-pauses. Supports save, restore, list, delete, and fork (clone a snapshot into a new variant's data dir).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "snapshot name (freeform; becomes filename)"
+          },
+          "note": {
+            "type": "string",
+            "description": "optional description recorded in the metadata JSON"
+          },
+          "src": {
+            "type": "string",
+            "description": "snapshot name for restore/fork"
+          },
+          "newName": {
+            "type": "string",
+            "description": "destination name for fork"
+          },
+          "toVariant": {
+            "type": "string",
+            "description": "destination variant (standard / rescue-edition / moscow-chill) for fork"
+          }
+        },
+        "required": [
+          "name",
+          "note",
+          "src",
+          "newName",
+          "toVariant"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_staking",
+      "description": "Non-custodial deposit flow for new validators and voluntary-exit submission. The dashboard produces ABI-encoded calldata for the deposit contract's `deposit(bytes,bytes,bytes,bytes,bytes32)` \u2014 operator signs the raw tx locally with their funding wallet and submits the signed hex back through the proxy.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pubkey": {
+            "type": "string",
+            "description": "0x + 5184 hex (ML-DSA-87 validator pubkey, 2592 bytes)"
+          },
+          "withdrawalCredentials": {
+            "type": "string",
+            "description": "0x02-prefix + 62 hex (QRL-style withdrawal creds)"
+          },
+          "randaoCommitment": {
+            "type": "string",
+            "description": "0x + 64 hex (bytes32)"
+          },
+          "signature": {
+            "type": "string",
+            "description": "0x + 9190 hex (ML-DSA-87 DepositData signature)"
+          },
+          "depositDataRoot": {
+            "type": "string",
+            "description": "0x + 64 hex (SSZ hash tree root of DepositData)"
+          },
+          "amountQrlGwei": {
+            "type": "string",
+            "description": "string decimal, min `2000000000000` (= 2000 QRL)"
+          },
+          "rawTx": {
+            "type": "string",
+            "description": "0x-prefixed hex of the operator-signed EIP-1559 tx targeting the deposit contract"
+          }
+        },
+        "required": [
+          "pubkey",
+          "withdrawalCredentials",
+          "randaoCommitment",
+          "signature",
+          "depositDataRoot",
+          "amountQrlGwei",
+          "rawTx"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_tls",
+      "description": "Three-tier TLS strategy for popup-node control planes. Browser tier (:8080 Ed25519 + X25519MLKEM768), full-PQ tier (:8443 ML-DSA-87 + X25519MLKEM768), optional MTC tier (future). Includes local CA setup, mTLS client cert issuance, Chrome SPKI-pin launcher.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_validator",
+      "description": "Beacon REST proxy slice \u2014 validator summary, paginated list with sort/filter, proposer+attester duties per epoch, local-keystore enumeration, and a 64-epoch rolling history ring buffer for reward deltas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "`zond-private` (default), or any configured network with a beacon REST URL."
+          },
+          "status": {
+            "type": "string",
+            "description": "optional validator status filter (e.g. `active_ongoing`, `pending_initialized`)."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "optional; derived from head slot \u00f7 32 when omitted."
+          },
+          "indices": {
+            "type": "string",
+            "description": "comma-separated validator indices for attester-duty queries."
+          }
+        },
+        "required": [
+          "network",
+          "status",
+          "epoch",
+          "indices"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_variants",
+      "description": "Three variant trees share the dashboard + beacon but ship different gqrl execution clients with distinct precompile sets. standard (chainId 32333, QIP #46 canonical), rescue-edition (32334, adds 0x20 Rescue-Prime + 0x21 STARK verifier + 0x1f mldsa87-with-addr), moscow-chill (32335, keccak-512 block hash + alt consensus).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "variant": {
+            "type": "string",
+            "description": "one of `standard`, `rescue-edition`, `moscow-chill`"
+          }
+        },
+        "required": [
+          "variant"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qrl_wallet",
+      "description": "PQ wallet keystore with three tiers of password handling. Tier 1 server-side Argon2id + ML-DSA-87 keygen (default), tier 2 browser-side Argon2id via WASM, tier 3 Unix socket + OS keychain. All tiers produce identical on-disk keystores (argon2id + AES-256-GCM) at `$HOME/.qrl-dashboard/keystores/<walletId>.json`.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "zond-private | zond-testnet-local | classic-private (local networks only)"
+          },
+          "password": {
+            "type": "string",
+            "description": "\u226512 chars"
+          },
+          "walletId": {
+            "type": "string",
+            "description": "UUID returned by /api/wallet/create"
+          },
+          "messageHex": {
+            "type": "string",
+            "description": "0x-prefixed hex for /api/wallet/sign"
+          }
+        },
+        "required": [
+          "network",
+          "password",
+          "walletId",
+          "messageHex"
+        ]
+      }
+    }
+  }
+]

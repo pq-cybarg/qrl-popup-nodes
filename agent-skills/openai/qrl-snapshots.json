@@ -1,0 +1,39 @@
+{
+  "type": "function",
+  "function": {
+    "name": "qrl_snapshots",
+    "description": "Compose-aware chain-snapshot tool. Pauses the stack, snapshots all bind-mounted chain state + named volumes into a single tarball under docker/snapshots/, un-pauses. Supports save, restore, list, delete, and fork (clone a snapshot into a new variant's data dir). When to use: Before a destructive experiment (variant swap, chain reset). Preserving a known-good state before an upgrade. Cloning a producing chain into another variant's bind-mount for comparison. Rolling back a bad reset.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "snapshot name (freeform; becomes filename)"
+        },
+        "note": {
+          "type": "string",
+          "description": "optional description recorded in the metadata JSON"
+        },
+        "src": {
+          "type": "string",
+          "description": "snapshot name for restore/fork"
+        },
+        "newName": {
+          "type": "string",
+          "description": "destination name for fork"
+        },
+        "toVariant": {
+          "type": "string",
+          "description": "destination variant (standard / rescue-edition / moscow-chill) for fork"
+        }
+      },
+      "required": [
+        "name",
+        "note",
+        "src",
+        "newName",
+        "toVariant"
+      ]
+    }
+  }
+}
