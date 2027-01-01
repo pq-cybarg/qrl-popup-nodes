@@ -22,8 +22,8 @@ QRL_PUBLISH_EXTRA_PATTERNS="my-opsec-string other-pattern" bash scripts/publish-
 
 1. **sandbox** — fresh git clone of https://github.com/pq-cybarg/qrl-popup-nodes.git to `/tmp/qrl-popup-publish-<ts>/`
 2. **sync** — rsync the publication subset: dashboard-v2.html, status-server.js, docker/, docs/, wiki/, scripts/ (minus publish-sync.sh), patches/, qrl-2.0/{variants,configs,tools}, README.md, CLAUDE.md, LICENSE
-3. **scrub** — sed-replace `argzero`/`Forrest`/`Shooster`/`forrest`/`shooster`/`/Users/argzero`/`/Users/forrest`/`forrest.z.shooster@gmail.com` + OPSEC genesis alloc Q67309408... → neutral tokens. Preserves `pq-cybarg` + bare `cybarg`.
-4. **audit** — find+grep every text file for BASE_PATTERNS (argzero, Forrest, Shooster, forrest, shooster, /Users/argzero, /Users/forrest, Q67309408) + any QRL_PUBLISH_EXTRA_PATTERNS. Exit 1 on hit.
+3. **scrub** — sed-replace `<operator-name>`/`<maintainer-name>`/`<maintainer-surname>`/`forrest`/`shooster`/`/Users/<operator-name>`/`/Users/forrest`/`<redacted@example.com>` + OPSEC genesis alloc <operator-genesis-alloc> → neutral tokens. Preserves `pq-cybarg` + bare `cybarg`.
+4. **audit** — find+grep every text file for BASE_PATTERNS (<operator-name>, <maintainer-name>, <maintainer-surname>, forrest, shooster, /Users/<operator-name>, /Users/forrest, <scrubbed-genesis>) + any QRL_PUBLISH_EXTRA_PATTERNS. Exit 1 on hit.
 5. **commit** — author pinned to `pq-cybarg <resistant@tuta.com>`, GPG off.
 6. **push** — git push origin main.
 
