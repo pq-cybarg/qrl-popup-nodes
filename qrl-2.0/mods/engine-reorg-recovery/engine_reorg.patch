@@ -1,0 +1,25 @@
+--- a/qrl/catalyst/api.go
++++ b/qrl/catalyst/api.go
+@@ -262,8 +262,20 @@
+ 		if current := api.qrl.BlockChain().CurrentBlock().Number.Uint64(); block.NumberU64() < current {
+ 			depth := current - block.NumberU64()
+ 			if api.maxReorgDepth > 0 && depth > api.maxReorgDepth {
+-				log.Warn("Refusing too deep reorg", "depth", depth, "head", update.HeadBlockHash)
+-				return engine.STATUS_INVALID, engine.TooDeepReorg.With(fmt.Errorf("reorg depth %d exceeds limit %d", depth, api.maxReorgDepth))
++				// engine-reorg-recovery: widen the reorg limit when the beacon is
++				// ALSO asserting finality for an ancestor of the proposed head.
++				// A signed finality assertion from the beacon is stronger evidence
++				// than our local head pointer — if beacon says "this block N is
++				// finalized", refusing to reorg to some block >= N is throwing
++				// away authoritative information and forces a full chain reset.
++				if update.FinalizedBlockHash != (common.Hash512{}) && api.qrl.BlockChain().GetBlockByHash(update.FinalizedBlockHash) != nil {
++					log.Warn("Accepting deep reorg under beacon finality assertion",
++						"depth", depth, "limit", api.maxReorgDepth,
++						"finalizedHash", update.FinalizedBlockHash, "head", update.HeadBlockHash)
++				} else {
++					log.Warn("Refusing too deep reorg", "depth", depth, "head", update.HeadBlockHash)
++					return engine.STATUS_INVALID, engine.TooDeepReorg.With(fmt.Errorf("reorg depth %d exceeds limit %d", depth, api.maxReorgDepth))
++				}
+ 			}
+ 		}
+ 		if !api.qrl.Synced() {

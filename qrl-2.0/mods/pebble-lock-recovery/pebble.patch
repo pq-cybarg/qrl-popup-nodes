@@ -1,0 +1,20 @@
+--- a/qrldb/pebble/pebble.go
++++ b/qrldb/pebble/pebble.go
+@@ -225,6 +225,18 @@
+ 	opt.Experimental.ReadSamplingMultiplier = -1
+
++	// Before opening the database, check for stale LOCK / FLOCK
++	// files left behind by a previous crashed process. On macOS
++	// Docker Desktop virtiofs (and a few Linux-rootless setups)
++	// the kernel flock() release doesn't propagate across the VM
++	// boundary, so a clean container exit can leave a LOCK on disk
++	// that Pebble then refuses to open. clearStaleLocks only removes
++	// LOCK files that are provably unheld (non-blocking flock acquire
++	// succeeds); a LOCK held by a live sibling process is left intact.
++	if n := clearStaleLocks(file); n > 0 {
++		logger.Warn("Recovered from stale database locks", "count", n)
++	}
++
+ 	// Open the db and recover any potential corruptions
+ 	innerDB, err := pebble.Open(file, opt)
+ 	if err != nil {
