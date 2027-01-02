@@ -105,6 +105,105 @@ If a specific BoringSSL CVE requires immediate action:
 - Rotate server certs — a BoringSSL flaw doesn't compromise cert
   private keys (those are in OpenSSL-land on our side).
 
+## Known CVEs — exposure assessment
+
+### CVE-2026-114015 — improper TLS cert validation in Apple's BoringSSL integration
+**Date**: patched by Apple 2026-12-21 across iOS / iPadOS / macOS / watchOS / tvOS / HomePod / HomeView (OS 27.3 and older-release-branch backports).
+**Class**: privileged-network-position MitM. Invalid certificates get accepted, bypassing a core chain-validation check.
+**CVSS v3.1**: 8.1 (High). EPSS 1.5%. No confirmed ITW exploitation as of early Jan 2027 but public PoCs exist.
+**Affected**: Safari + WebKit on Apple OSes pre-27.3; also every Apple framework that links the same BoringSSL build.
+
+**Popup-nodes exposure**:
+- **Safari on macOS hitting the dashboard**: potentially affected if the operator is on a pre-27.3 macOS AND the dashboard is reachable over a network an attacker controls. We bind `127.0.0.1:8080/8443` in `docker-compose.tls.yaml` — the TCP stream never leaves the host — so no network attacker can inject a forged cert into the handshake. **Not exposed via our configuration.**
+- **Operator's other Safari browsing**: patch Safari (System Settings → General → Software Update).
+
+**Mitigation**:
+1. `scripts/install-qrl-root-ca.sh --check` to confirm `127.0.0.1` binding is still in place on your compose stack.
+2. Operator updates macOS to 27.3+ (or the backport for older branches).
+3. No dashboard changes needed.
+
+### CVE-2026-147422 — BoringSSL QUIC race condition → DoS
+**Class**: remote unauthenticated DoS. A client opens a QUIC connection and closes its own side at a chosen time, triggering a server-side race and process crash. Memory-corruption consequences not ruled out.
+**Affected**: BoringSSL when consumed through a QUIC stack (one known JVM path publicly analyzed; potentially broader — the race is in the shared BoringSSL state machine that every QUIC user of BoringSSL re-enters).
+
+**Popup-nodes exposure — dashboard server-side**:
+- We don't negotiate HTTP/3 on `:8080` or `:8443`. Node's `crypto/tls` (OpenSSL 3.5, not BoringSSL) powers both listeners. No QUIC port bound. **Not exposed.**
+
+**Popup-nodes exposure — operator client-side** (revised):
+Initially I called this "not exposed because Chrome's QUIC stack is client-side only." That was wrong. The race is in BoringSSL's QUIC state machine, and client-side stacks re-enter the same code via the inverse flow (server closes first). Realistic indirect exposure paths:
+
+1. **QUIC-enabled VPN in the path to the dashboard**. Mullvad's
+   WireGuard-over-QUIC transport, ExpressVPN's Lightway-UDP,
+   Cloudflare WARP, and a handful of consumer VPNs wrap all
+   outbound traffic in QUIC. When the operator's browser makes an
+   HTTPS request to the dashboard, the VPN re-wraps the loopback
+   bytes in QUIC for the VPN tunnel, so the QUIC state machine IS
+   on the path even though the dashboard speaks HTTP/1.1. A
+   malicious peer (if any sits between the VPN client and its
+   endpoint, or if the VPN endpoint itself is compromised) can
+   drive the client into the race. Effect: VPN tunnel crashes →
+   operator loses dashboard access until the tunnel reconnects.
+   Not a confidentiality issue but an availability one.
+
+2. **Browser's QUIC to third parties while the dashboard tab is
+   open**. If the operator has any other tab loading HTTP/3 content
+   (most Google properties, Cloudflare-fronted sites, CDN assets)
+   and a malicious server on one of those pushes the race, the
+   browser's QUIC state machine takes the hit. Memory-corruption
+   consequences "not ruled out" means the worst-case outcome is a
+   cross-tab UAF — the crashed QUIC session's freed memory could
+   be reused by the dashboard tab's allocator before GC reclaims
+   it. Same-process heap, shared BoringSSL arena. This is
+   speculation until a confirmed-MC PoC drops, but it's the class
+   of bug that historically escalates.
+
+3. **DNS-over-QUIC** (DoQ) to Mullvad DNS / Cloudflare 1.1.1.1 /
+   Google 8.8.8.8. Operator's DNS resolution path can be crashed
+   by a malicious DoQ responder on the network. Effect: dashboard
+   unreachable while DoH/DoQ is stuck; falls back to system
+   resolver after timeout.
+
+**Mitigation**:
+1. **Update the browser.** Chrome / Brave / Edge all auto-patch;
+   Chromium 131.0.6778.85+ carries the fix. Safari inherits
+   Apple's BoringSSL branch fixed under CVE-2026-114015's patch
+   set (the same cluster). Firefox uses `neqo` not BoringSSL for
+   QUIC, not affected.
+2. **Disable QUIC at the browser layer if you run a QUIC-tunnel
+   VPN**. `chrome://flags/#enable-quic` → Disabled. Operator keeps
+   the VPN but loses the client-side BoringSSL QUIC entry point.
+   In Mullvad Browser: `about:config` → `network.http.http3.enable`
+   → false.
+3. **Prefer non-QUIC DNS** for the operator's system resolver
+   while the fix rolls out (`1.1.1.1` plain DNS, `9.9.9.9`,
+   system defaults — avoid DoQ endpoints until Chrome 131+
+   is installed).
+
+**Revised verdict**: dashboard server **not exposed**; operator
+client exposed to availability + speculative cross-tab memory
+issues through QUIC-enabled VPNs, third-party HTTP/3 traffic, and
+DoQ. Update the browser and, optionally, disable QUIC at the
+browser layer until the fix is universal.
+
+### Summary
+
+Both currently-known BoringSSL CVEs leave our **server posture**
+unchanged:
+- CVE-2026-114015 is mitigated by our localhost-only bind.
+- CVE-2026-147422 server-side is inbound QUIC; we don't run QUIC.
+
+**Operator client posture** requires action for CVE-2026-147422:
+updating the browser closes the race; QUIC-enabled VPNs (Mullvad,
+WARP, Lightway-UDP) and third-party HTTP/3 traffic in sibling tabs
+are realistic paths to a browser crash or — speculatively — a
+cross-tab memory issue until the browser patch lands. Disabling
+QUIC at the browser layer (`chrome://flags/#enable-quic` /
+`network.http.http3.enable`) is a belt-and-suspenders layer until
+Chrome 131+ / Safari 27.3+ is universal.
+
+The generic "attack-scenario" matrix earlier in this doc remains
+the template for whatever drops next.
+
 ## When this doc goes stale
 
 Revisit when:
